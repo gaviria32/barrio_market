@@ -75,3 +75,37 @@ Este documento registra todas las decisiones de arquitectura, diseño y reglas d
 - **Desactivación Lógica:** Los productos nunca se eliminan físicamente para proteger la integridad histórica de ventas pasadas y auditoría. Su campo `is_active` pasa a `False` y quedan excluidos de búsquedas normales, ventas y alertas.
 - **Paginación en Bot:** Listas de inventario y resultados de búsqueda limitados a un máximo de 8 productos por página mediante teclados inline con botones de navegación anterior/siguiente.
 - **Búsqueda Flexible:** Soporta búsquedas en texto libre y preguntas cotidianas (ej. *"¿cuánto arroz me queda?"*), removiendo palabras interrogativas y comparando términos sin distinguir mayúsculas ni tildes.
+
+---
+
+## 9. Módulo de Ventas (Fase 2)
+- **Medios de Pago Admitidos:** En la Fase 2 únicamente se admiten **efectivo** y **transferencia**. El fiado (crédito a clientes) se incorpora en la Fase 3. Los pagos mixtos (combinar efectivo y transferencia en una misma venta) quedan expresamente **fuera del MVP**.
+- **Cantidades Enteras:** Las cantidades de venta son estrictamente números enteros mayores a cero. Las cantidades fraccionarias o decimales (ej. 1.5 kg) quedan expresamente **fuera del MVP**.
+- **Validación de Stock en Dos Tiempos:**
+  1. *Al agregar al carrito:* Si el stock solicitado supera las existencias, se despliegan tres opciones: *"Agregar las disponibles"*, *"Ajustar inventario"* o *"Cancelar"*.
+  2. *Al confirmar la venta:* Se revalida el stock dentro de la transacción bloqueando las filas de los productos. Si entre la adición al carrito y la confirmación otro evento agotó el stock, la transacción ejecuta rollback total, no guarda nada, informa qué producto falló y devuelve al tendero al carrito para ajustarlo.
+- **Prevención de Interbloqueos (Deadlocks) y Concurrencia:**
+  - El bloqueo de filas (`SELECT ... FOR UPDATE`) se realiza ordenando los identificadores de productos de forma ascendente estricta (`ORDER BY product_id ASC`). Esto garantiza que múltiples ventas concurrentes que involucren los mismos productos en distinto orden nunca provoquen un interbloqueo circular en PostgreSQL.
+- **Consecutivo Secuencial por Tienda:**
+  - Cada tienda mantiene su propia serie de ventas independiente (`#001`, `#002`, ...), respaldada por una restricción de unicidad `(store_id, consecutive_number)`.
+  - La asignación del consecutivo se ejecuta bloqueando la fila de la tienda (`SELECT id FROM stores WHERE id = :store_id FOR UPDATE`) durante la transacción de venta, garantizando una numeración estrictamente continua sin huecos ni colisiones.
+- **Transacción Atómica de Venta:**
+  - En una única transacción indivisible se ejecutan:
+    1. Creación de la cabecera `sales`.
+    2. Creación de los detalles `sale_items` con congelación inmutable del precio unitario (`unit_price`).
+    3. Descuento de existencias en `products`.
+    4. Creación de `inventory_movements` de tipo `venta` con cantidad negativa y referencia a la venta.
+    5. Creación de `cash_movements` de tipo `entrada` (categoría `venta`, canal `efectivo` o `transferencia`).
+    6. Creación del registro en `audit_log`.
+  - Ninguna notificación se envía al tendero hasta que la transacción hace `COMMIT` exitoso.
+- **Idempotencia contra Doble Clic:**
+  - El botón de confirmación inline porta un `action_token` único generado para la sesión del carrito. Tras la primera confirmación, el token se invalida en el FSM y en la llave de idempotencia del servicio, impidiendo cobros o bajas de stock duplicadas.
+- **Anulación de Ventas:**
+  - Se permite únicamente la anulación total de la venta (no anulaciones parciales en el MVP).
+  - Requiere motivo obligatorio no vacío y confirmación previa del tendero.
+  - No borra el registro de la venta (`sales.status = 'anulada'`, con `cancelled_at` y `cancelled_reason`).
+  - Restaura automáticamente el stock en `products` mediante `inventory_movements` de tipo `anulación`.
+  - Registra una salida de caja en `cash_movements` con concepto `"Devolución venta #XXX"` para mantener el balance financiero cuadrado.
+  - Se asienta el evento en `audit_log`.
+  - La venta anulada se excluye automáticamente de los totales de ventas e ingresos del día, pero permanece visible con tachado y etiqueta `[ANULADA]` en el historial.
+

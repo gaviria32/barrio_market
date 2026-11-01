@@ -1,7 +1,7 @@
 import logging
 import uuid
 from aiogram import F, Router
-from aiogram.filters import Command
+from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1033,7 +1033,7 @@ async def handle_deactivate_confirm(
 # 8. Búsqueda en Texto Libre por Mensaje Directo (Idle State)
 # =====================================================================
 
-@inventory_router.message(F.text)
+@inventory_router.message(StateFilter(None), F.text, ~F.text.startswith("/"))
 async def handle_natural_language_inventory_query(
     message: Message,
     session: AsyncSession,

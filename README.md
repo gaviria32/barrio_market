@@ -32,25 +32,32 @@ barrio_market/
 │   ├── migrations/                 # Scripts de Alembic
 │   │   ├── env.py
 │   │   └── versions/
-│   │       └── 001_initial_schema.py
+│   │       ├── 001_initial_schema.py
+│   │       ├── 002_product_unique_active_index.py
+│   │       └── 003_sales_consecutive.py
 │   └── app/
 │       ├── main.py                 # FastAPI app, endpoints /health y /telegram/webhook
 │       ├── config.py               # Ajustes centralizados con pydantic-settings
 │       ├── database.py             # Motor AsyncSession y Base declarativa
-│       ├── models/                 # Modelos SQLAlchemy (stores, users, products, sales, etc.)
-│       ├── services/               # Lógica de negocio (store_service, audit_service, etc.)
+│       ├── models/                 # Modelos SQLAlchemy (stores, users, products, sales, cash_movements, etc.)
+│       ├── services/               # Lógica de negocio (store_service, product_service, sales_service, audit_service)
 │       └── bot/                    # Lógica del bot (aiogram 3.x)
 │           ├── bot_instance.py     # Inicializador de Bot, Dispatcher y RedisStorage
 │           ├── middlewares/        # Inyección de DB y autenticación de usuario
-│           ├── states/             # Estados FSM (onboarding, etc.)
-│           ├── keyboards/          # Teclados inline con identificadores cortos
-│           └── handlers/           # Manejadores de /start, /menu y callbacks
-└── tests/                          # Suite automatizada con pytest
-    ├── conftest.py                 # Fixtures asíncronas con SQLite in-memory
+│           ├── states/             # Estados FSM (onboarding, inventory, sales)
+│           ├── keyboards/          # Teclados inline (menu, inventory, sales)
+│           └── handlers/           # Manejadores de /start, /inventario, /venta, /ventas
+└── tests/                          # Suite automatizada con pytest (42 pruebas en PostgreSQL barrio_test)
+    ├── conftest.py                 # Fixtures asíncronas con pool NullPool para PostgreSQL
     ├── test_health.py              # Pruebas de endpoint /health y webhook secret
     ├── test_models.py              # Integridad de datos y restricciones CHECK
     ├── test_onboarding.py          # Regla estricta de 1 tienda por cuenta de Telegram
-    └── test_bot_handlers.py        # Pruebas de flujo conversacional y FSM
+    ├── test_menu_keyboard.py       # Resiliencia y degradación elegante de MINIAPP_URL
+    ├── test_inventory.py           # Pruebas de reglas de inventario y concurrencia real
+    ├── test_bot_inventory_flow.py  # Flujo conversacional de inventario y navegación
+    ├── test_sales.py               # 12 escenarios de ventas, atomicidad, stock y anulaciones
+    ├── test_bot_sales_flow.py      # Flujo conversacional completo de venta y consulta de historial
+    └── test_utils.py               # Utilidades de moneda COP y normalización de texto
 ```
 
 ---
@@ -197,3 +204,13 @@ docker compose exec postgres psql -U barrio_user -d barrio_db -c "CREATE DATABAS
 pytest -v
 ```
 *(Si PostgreSQL no estuviese disponible temporalmente, el runner cuenta con un mecanismo de fallback a SQLite en memoria para no bloquear verificaciones unitarias locales).*
+
+---
+
+## 🤖 Comandos Disponibles en el Bot de Telegram
+- `/start` - Inicia el bot, ejecuta el onboarding (si es usuario nuevo) o despliega el menú principal.
+- `/menu` - Despliega el menú principal de BarrioMarket con accesos a ventas, inventario, fiados, gastos y reportes.
+- `/inventario` - Acceso directo a la gestión de catálogo, búsqueda de productos, movimientos de existencias y alertas de stock bajo.
+- `/venta` - Inicia el flujo conversacional de registro de venta con carrito interactivo.
+- `/ventas` - Consulta el historial de ventas del día actual con totales discriminados por medio de pago (efectivo y transferencia) y detalle de cada comprobante.
+

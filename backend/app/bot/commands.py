@@ -16,6 +16,9 @@ async def configure_bot_ui(bot: Bot) -> None:
     commands = [
         BotCommand(command="start", description="Iniciar o ver mi tienda"),
         BotCommand(command="menu", description="Menú principal de opciones"),
+        BotCommand(command="venta", description="Registrar una nueva venta"),
+        BotCommand(command="inventario", description="Gestionar productos y stock"),
+        BotCommand(command="ventas", description="Ver ventas y resumen de hoy"),
     ]
     try:
         await bot.set_my_commands(commands)

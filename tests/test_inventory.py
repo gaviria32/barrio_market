@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -465,3 +466,61 @@ async def test_strict_isolation_between_stores(db_session: AsyncSession):
             quantity=50,
             reason="Intrusión",
         )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_movements_real_concurrency_independent_sessions(db_session: AsyncSession):
+    """
+    Prueba concurrencia real: dos sesiones asíncronas independientes intentan descontar stock
+    simultáneamente sobre el mismo producto.
+    Con stock inicial = 10 y dos intentos concurrentes de descontar 7 cada uno:
+    - Una debe tener éxito (stock baja a 3).
+    - La otra debe fallar con NegativeStockError por el bloqueo de fila SELECT FOR UPDATE.
+    - El stock final debe quedar exactamente en 3, jamás negativo.
+    """
+    from conftest import TestingSessionLocal
+
+    store, user = await register_store_and_owner(db_session, 4001, "Tienda Concurrencia")
+    prod, _ = await create_product(
+        session=db_session,
+        store_id=store.id,
+        user_id=user.id,
+        name="Atún Van Camps",
+        category="Abarrotes",
+        presentation="184 g",
+        cost=5000,
+        price=7000,
+        initial_stock=10,
+        min_stock=2,
+    )
+    product_id = prod.id
+
+    async def attempt_decrement(session_maker, user_id, qty, reason_text):
+        async with session_maker() as session:
+            return await register_inventory_movement(
+                session=session,
+                store_id=store.id,
+                user_id=user_id,
+                product_id=product_id,
+                movement_type="perdida",
+                quantity=qty,
+                reason=reason_text,
+            )
+
+    results = await asyncio.gather(
+        attempt_decrement(TestingSessionLocal, user.id, 7, "Intento concurrente 1"),
+        attempt_decrement(TestingSessionLocal, user.id, 7, "Intento concurrente 2"),
+        return_exceptions=True,
+    )
+
+    successes = [r for r in results if not isinstance(r, Exception)]
+    errors = [r for r in results if isinstance(r, NegativeStockError)]
+
+    # Exactamente una transacción gana y la otra se rechaza
+    assert len(successes) == 1, f"Se esperaba 1 éxito, pero hubo {len(successes)}"
+    assert len(errors) == 1, f"Se esperaba 1 NegativeStockError, pero hubo {len(errors)}"
+
+    # Verificar stock final en base de datos con una sesión limpia
+    async with TestingSessionLocal() as check_session:
+        final_prod = await get_product_by_id(check_session, store.id, product_id)
+        assert final_prod.current_stock == 3

@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -34,6 +34,14 @@ class Product(Base, TimestampMixin):
         CheckConstraint("current_stock >= 0", name="chk_product_stock_non_negative"),
         CheckConstraint("price >= 0", name="chk_product_price_non_negative"),
         CheckConstraint("cost >= 0", name="chk_product_cost_non_negative"),
+        Index(
+            "uq_products_active_store_name_pres",
+            "store_id",
+            func.lower(name),
+            func.lower(presentation),
+            unique=True,
+            postgresql_where=(is_active == True),
+        ),
     )
 
     # Relationships

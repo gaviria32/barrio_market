@@ -9,6 +9,7 @@ from redis.asyncio import Redis
 
 from app.bot.handlers.inventory import inventory_router
 from app.bot.handlers.menu import menu_router
+from app.bot.handlers.sales import sales_router
 from app.bot.handlers.start import start_router
 from app.bot.middlewares.auth_middleware import DatabaseAndAuthMiddleware
 from app.config import get_settings
@@ -48,6 +49,7 @@ def setup_bot_and_dispatcher() -> tuple[Bot, Dispatcher]:
 
     # Registrar routers
     dp.include_router(start_router)
+    dp.include_router(sales_router)
     dp.include_router(inventory_router)
     dp.include_router(menu_router)
 
