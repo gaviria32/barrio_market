@@ -1,0 +1,66 @@
+# =======================================================
+# BarrioMarket - .gitignore
+# =======================================================
+
+# Byte-compiled / optimizados de Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Entornos virtuales
+.venv/
+venv/
+ENV/
+env/
+
+# Variables de entorno y credenciales (NUNCA incluir secretos en el repo)
+.env
+.env.*
+!.env.example
+
+# Pruebas y cobertura
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.cache
+
+# Bases de datos y almacenamiento local
+*.db
+*.sqlite3
+postgres_data/
+redis_data/
+
+# Archivos de registro (logs)
+*.log
+logs/
+
+# Frontend / Telegram Mini App (React + Vite + Node)
+node_modules/
+miniapp/node_modules/
+miniapp/dist/
+dist/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Configuraciones de IDEs y editores
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Archivos del sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Archivos temporales de compilación / empaquetado
+build/
+dist/
+*.egg-info/
+.eggs/

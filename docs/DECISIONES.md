@@ -1,0 +1,61 @@
+# Registro de Decisiones de Arquitectura y Negocio - BarrioMarket
+
+Este documento registra todas las decisiones de arquitectura, diseño y reglas de negocio acordadas para el desarrollo del MVP de BarrioMarket.
+
+---
+
+## 1. Onboarding y Multi-tenancy
+- **Decisión:** Onboarding conversacional guiado al ejecutar `/start` por primera vez. El bot le pregunta amablemente al usuario: *"¿Cómo se llama su tienda o negocio?"*.
+- **Regla de Unicidad:** Cada cuenta de Telegram (`telegram_id`) tiene **UNA sola tienda**. Si el usuario repite `/start`, el sistema detecta que ya existe su tienda y le muestra directamente el menú principal; nunca se crea una segunda tienda ni se duplica el usuario.
+- **Alcance de Usuarios en MVP:** Un solo usuario por tienda: el **propietario**. No existe rol de empleado, códigos de invitación ni permisos jerárquicos. La tabla `users` almacena únicamente `telegram_id` y `store_id` (sin columna `role`). Todas las operaciones son ejecutadas por el propietario.
+
+---
+
+## 2. Persistencia de FSM (Máquina de Estados de aiogram)
+- **Decisión:** Uso de **Redis** (`redis:7-alpine`) en Docker Compose mediante `RedisStorage` de `aiogram`.
+- **Justificación:** Los estados de conversación de los tenderos deben sobrevivir reinicios y despliegues del backend, asegurando alta velocidad y evitando sobrecargar la base de datos relacional con operaciones volátiles de sesión.
+
+---
+
+## 3. Manejo de Inventario y Validación de Stock
+- **Decisión:** Si el tendero solicita vender una cantidad mayor al stock disponible, el bot presenta tres opciones claras en botones inline:
+  1. *"Agregar las disponibles"*
+  2. *"Ajustar inventario"*
+  3. *"Cancelar"*
+- **Control de Concurrencia:** No se permite inventario negativo en el MVP. Al momento de confirmar la venta, la transacción de base de datos bloquea la fila del producto (`SELECT ... FOR UPDATE`) y revalida el stock actual antes de descontar.
+- **Presentaciones:** Cada presentación es un producto individual en el catálogo (por ejemplo: "Arroz Diana 1 kg" y "Arroz Diana 500 g" son dos registros independientes con su propio stock, costo y precio).
+- **Aumento de Stock:** El stock aumenta exclusivamente mediante un movimiento de inventario de tipo `entrada` o `ajuste` con motivo obligatorio (el módulo de compras y proveedores queda fuera del MVP).
+
+---
+
+## 4. Registro de Clientes y Fiados (Crédito)
+- **Decisión:** Selección ágil mediante menú inline de clientes frecuentes + botón *"Nuevo cliente"*.
+- **Alta On-the-fly:** Al crear un cliente nuevo, se solicita el nombre (y contacto opcional) y se prosigue con la venta a crédito de forma inmediata y sin fricción.
+- **Abonos:** Un abono no puede superar el saldo pendiente del cliente y se aplica de forma general al saldo total adeudado.
+
+---
+
+## 5. Categorización
+- **Gastos:** Menú con 4 categorías predefinidas:
+  1. *Transporte*
+  2. *Servicios*
+  3. *Compras menores*
+  4. *Otros*
+- **Productos:** Catálogo sugerido con botones de acceso rápido (*Abarrotes, Lácteos, Bebidas, Aseo, Pasabocas*) más la opción de ingresar una categoría personalizada mediante texto.
+
+---
+
+## 6. Transaccionalidad, Dinero y Auditoría
+- **Moneda:** Pesos colombianos (COP) almacenados estrictamente como números enteros (`Integer`/`BigInteger`), sin decimales.
+- **Zona Horaria:** Almacenamiento en UTC en base de datos; conversión y presentación en `America/Bogota` para el usuario y reportes diarios.
+- **Confirmación Segura:** Ningún mensaje de éxito ("Venta registrada", "Abono guardado", etc.) se envía al usuario hasta que la transacción en base de datos haya ejecutado un `COMMIT` exitoso.
+- **Anulación de Ventas (Fase 2):** No borra registros físicos; cambia el estado de la venta a `anulada`, genera movimientos de inventario inversos con motivo registrado y queda asentada en `audit_log`. Se requiere confirmación previa del usuario.
+- **Auditoría:** Cada movimiento de inventario, venta, gasto, abono o anulación registra el `store_id`, `user_id` y `created_at` (UTC).
+- **Mini App:** Solo lectura en el MVP. Se autentica mediante validación criptográfica HMAC-SHA256 del `initData` de Telegram (`Authorization: tma <initData>`) con expiración máxima de 1 hora.
+
+
+---
+
+## 7. Requisitos y Resiliencia de la Mini App en Telegram
+- **Validación Estricta de URL:** Telegram exige que los botones `web_app` y el `MenuButtonWebApp` utilicen exclusivamente URLs públicas bajo protocolo `https://`. Telegram rechaza en tiempo de envío `localhost`, `127.0.0.1`, IPs privadas y cadenas vacías con excepciones `TelegramBadRequest`.
+- **Degradación Elegante:** Si `MINIAPP_URL` está vacía, no configurada o apunta a `localhost`/redes privadas, el menú principal del bot se genera automáticamente con los 5 botones transaccionales y omite el botón "📱 Abrir panel visual". Del mismo modo, el botón de menú inferior se configura con comandos estándar en lugar de WebApp.
