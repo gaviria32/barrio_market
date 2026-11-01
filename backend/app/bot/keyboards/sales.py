@@ -7,17 +7,56 @@ ITEMS_PER_PAGE = 8
 
 
 def get_payment_methods_keyboard() -> InlineKeyboardMarkup:
-    """Selección de medio de pago: ÚNICAMENTE Efectivo y Transferencia en Fase 2."""
+    """Selección de medio de pago: Efectivo, Transferencia y Fiado."""
     buttons = [
         [
             InlineKeyboardButton(text="💵 Efectivo", callback_data="pay:efectivo"),
             InlineKeyboardButton(text="📱 Transferencia", callback_data="pay:transferencia"),
         ],
         [
+            InlineKeyboardButton(text="📒 Fiado (a crédito)", callback_data="pay:fiado"),
+        ],
+        [
             InlineKeyboardButton(text="🛒 Volver al carrito", callback_data="cart:view"),
             InlineKeyboardButton(text="❌ Cancelar venta", callback_data="cart:cancel_sale"),
         ],
     ]
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_sale_customer_picker_keyboard(customers: list, page: int = 0, page_size: int = 6) -> InlineKeyboardMarkup:
+    """Teclado para seleccionar un cliente registrado al cobrar fiado."""
+    total_pages = max(1, math.ceil(len(customers) / page_size))
+    current_page = max(0, min(page, total_pages - 1))
+    start_idx = current_page * page_size
+    page_items = customers[start_idx : start_idx + page_size]
+
+    buttons = []
+    for c in page_items:
+        doc_str = f" · C.C. {c.document_id}" if getattr(c, "document_id", None) else ""
+        label = f"👤 {c.name}{doc_str}"
+        if len(label) > 42:
+            label = label[:39] + "..."
+        buttons.append([InlineKeyboardButton(text=label, callback_data=f"pay:c_sel:{c.id}")])
+
+    # Fila de navegación
+    nav_row = []
+    if current_page > 0:
+        nav_row.append(InlineKeyboardButton(text="⬅️ Ant.", callback_data=f"pay:c_pg:{current_page - 1}"))
+    if total_pages > 1:
+        nav_row.append(InlineKeyboardButton(text=f"📄 {current_page + 1}/{total_pages}", callback_data="noop"))
+    if current_page < total_pages - 1:
+        nav_row.append(InlineKeyboardButton(text="Sig. ➡️", callback_data=f"pay:c_pg:{current_page + 1}"))
+    if nav_row:
+        buttons.append(nav_row)
+
+    buttons.append([
+        InlineKeyboardButton(text="➕ Registrar nuevo cliente", callback_data="pay:c_new"),
+    ])
+    buttons.append([
+        InlineKeyboardButton(text="🔙 Cambiar medio de pago", callback_data="cart:checkout"),
+        InlineKeyboardButton(text="❌ Cancelar venta", callback_data="cart:cancel_sale"),
+    ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 

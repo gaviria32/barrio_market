@@ -82,7 +82,7 @@ async def test_bot_sales_full_conversational_flow(db_session: AsyncSession):
 
     # 5. Elegir medio de pago: Efectivo
     cb_pay = create_mock_callback("pay:efectivo", user_id=6001)
-    await handle_payment_method_chosen(cb_pay, state)
+    await handle_payment_method_chosen(cb_pay, db_session, store, state)
     assert await state.get_state() == SaleCartState.waiting_confirmation.state
 
     data = await state.get_data()
@@ -129,6 +129,7 @@ async def test_bot_dispatcher_routing_sales_commands_and_cart_search(
     from app.bot.bot_instance import setup_bot_and_dispatcher
     from app.bot.handlers.start import start_router
     from app.bot.handlers.sales import sales_router
+    from app.bot.handlers.credit import credit_router
     from app.bot.handlers.inventory import inventory_router
     from app.bot.handlers.menu import menu_router
     from tests.conftest import TestingSessionLocal
@@ -149,7 +150,7 @@ async def test_bot_dispatcher_routing_sales_commands_and_cart_search(
     )
 
     # Desasociar routers para evitar RuntimeError al crear nuevo Dispatcher en pruebas
-    for r in [start_router, sales_router, inventory_router, menu_router]:
+    for r in [start_router, sales_router, credit_router, inventory_router, menu_router]:
         r._parent_router = None
 
     monkeypatch.setattr("app.bot.middlewares.auth_middleware.AsyncSessionLocal", TestingSessionLocal)

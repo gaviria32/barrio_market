@@ -7,9 +7,12 @@ from sqlalchemy.orm import selectinload
 
 from app.models.audit import AuditLog
 from app.models.cash import CashMovement
+from app.models.customer import Customer
 from app.models.idempotency import IdempotencyKey
 from app.models.inventory import InventoryMovement
+from app.models.payment import Payment
 from app.models.product import Product
+from app.models.receivable import Receivable
 from app.models.sale import Sale, SaleItem
 from app.models.store import Store
 from app.services.audit_service import record_audit_log
@@ -78,6 +81,7 @@ async def create_sale(
     user_id: int,
     items: list[dict],
     payment_method: str,
+    customer_id: int | None = None,
     idempotency_key: str | None = None,
 ) -> Sale:
     """
@@ -87,15 +91,29 @@ async def create_sale(
     3. Genera el número consecutivo por tienda sin duplicados.
     4. Congela el precio aplicado en el detalle de la venta (inmutable).
     5. Descuenta inventario y crea un inventory_movement de tipo 'venta' por cada producto.
-    6. Registra la entrada de dinero en cash_movements según el medio (efectivo o transferencia).
+    6. Si es efectivo o transferencia: registra la entrada de dinero en cash_movements.
+       Si es fiado: crea la deuda asociada al cliente en receivables (NO registra dinero en caja).
     7. Guarda auditoría e idempotencia.
     """
     if not items:
         raise EmptyCartError("El carrito de compras no contiene productos.")
 
     norm_pm = payment_method.strip().lower()
-    if norm_pm not in ("efectivo", "transferencia"):
-        raise InvalidPaymentMethodError("El medio de pago debe ser 'efectivo' o 'transferencia'.")
+    if norm_pm not in ("efectivo", "transferencia", "fiado"):
+        raise InvalidPaymentMethodError("El medio de pago debe ser 'efectivo', 'transferencia' o 'fiado'.")
+
+    customer = None
+    if norm_pm == "fiado":
+        if not customer_id:
+            raise SaleError("Una venta fiada debe estar asociada obligatoriamente a un cliente.")
+        stmt_cust = select(Customer).where(
+            Customer.store_id == store_id,
+            Customer.id == customer_id,
+            Customer.is_active == True,
+        )
+        customer = (await session.execute(stmt_cust)).scalar_one_or_none()
+        if not customer:
+            raise SaleError("El cliente seleccionado no existe o no se encuentra activo.")
 
     # 1. Comprobar idempotencia previa
     if idempotency_key:
@@ -194,18 +212,29 @@ async def create_sale(
         )
         session.add(movement)
 
-    # 8. Registrar entrada de dinero en caja
-    cash_mov = CashMovement(
-        store_id=store_id,
-        user_id=user_id,
-        movement_type="entrada",
-        amount=total_sale_amount,
-        concept=f"Venta {sale.invoice_code}",
-        payment_method=norm_pm,
-    )
-    session.add(cash_mov)
+    # 8. Si es fiado, crear Receivable. Si es contado (efectivo/transferencia), registrar entrada en caja
+    if norm_pm == "fiado":
+        receivable = Receivable(
+            store_id=store_id,
+            sale_id=sale.id,
+            customer_id=customer.id,  # type: ignore[union-attr]
+            amount=total_sale_amount,
+            status="pendiente",
+        )
+        session.add(receivable)
+    else:
+        cash_mov = CashMovement(
+            store_id=store_id,
+            user_id=user_id,
+            movement_type="entrada",
+            amount=total_sale_amount,
+            concept=f"Venta {sale.invoice_code}",
+            payment_method=norm_pm,
+        )
+        session.add(cash_mov)
 
     # 9. Pista de auditoría
+    cust_info = f" (Fiado a: {customer.name})" if customer else ""  # type: ignore[union-attr]
     await record_audit_log(
         session=session,
         store_id=store_id,
@@ -213,7 +242,7 @@ async def create_sale(
         operation="SALE_CONFIRMED",
         changes=(
             f"Venta {sale.invoice_code} confirmada. Total: {total_sale_amount} COP. "
-            f"Medio: {norm_pm}. Productos: {len(sale_items_to_create)}."
+            f"Medio: {norm_pm}{cust_info}. Productos: {len(sale_items_to_create)}."
         ),
     )
 
@@ -234,7 +263,10 @@ async def create_sale(
     stmt_reload = (
         select(Sale)
         .where(Sale.id == sale.id)
-        .options(selectinload(Sale.items).selectinload(SaleItem.product))
+        .options(
+            selectinload(Sale.items).selectinload(SaleItem.product),
+            selectinload(Sale.receivable).selectinload(Receivable.customer),
+        )
     )
     reloaded_sale = (await session.execute(stmt_reload)).scalar_one()
     return reloaded_sale
@@ -271,7 +303,10 @@ async def cancel_sale(
     stmt_sale = (
         select(Sale)
         .where(Sale.id == sale_id, Sale.store_id == store_id)
-        .options(selectinload(Sale.items).selectinload(SaleItem.product))
+        .options(
+            selectinload(Sale.items).selectinload(SaleItem.product),
+            selectinload(Sale.receivable).selectinload(Receivable.payments),
+        )
         .with_for_update()
     )
     sale = (await session.execute(stmt_sale)).scalar_one_or_none()
@@ -280,6 +315,16 @@ async def cancel_sale(
 
     if sale.status == "anulada":
         raise SaleAlreadyCancelledError(f"La venta {sale.invoice_code} ya se encuentra anulada.")
+
+    # 1.1 Si es venta fiada, verificar si tiene abonos antes de permitir la anulación
+    if sale.payment_method == "fiado":
+        if sale.receivable and sale.receivable.payments and len(sale.receivable.payments) > 0:
+            raise SaleError(
+                f"No se puede anular la venta fiada {sale.invoice_code} porque ya tiene abonos registrados. "
+                "Para conservar la integridad financiera, los abonos recibidos no pueden ser borrados."
+            )
+        if sale.receivable:
+            sale.receivable.status = "anulada"
 
     # 2. Bloquear productos en orden ascendente para reponer stock
     product_ids = sorted([item.product_id for item in sale.items])
@@ -308,16 +353,17 @@ async def cancel_sale(
             )
             session.add(reverse_mov)
 
-    # 4. Registrar salida de dinero de caja por devolución
-    cash_refund = CashMovement(
-        store_id=store_id,
-        user_id=user_id,
-        movement_type="salida",
-        amount=sale.total,
-        concept=f"Anulación {sale.invoice_code}: {clean_reason}",
-        payment_method=sale.payment_method,
-    )
-    session.add(cash_refund)
+    # 4. Registrar salida de dinero de caja únicamente si fue de contado (efectivo o transferencia)
+    if sale.payment_method in ("efectivo", "transferencia"):
+        cash_refund = CashMovement(
+            store_id=store_id,
+            user_id=user_id,
+            movement_type="salida",
+            amount=sale.total,
+            concept=f"Anulación {sale.invoice_code}: {clean_reason}",
+            payment_method=sale.payment_method,
+        )
+        session.add(cash_refund)
 
     # 5. Actualizar estado de la venta
     sale.status = "anulada"
@@ -349,11 +395,15 @@ async def cancel_sale(
 
 
 async def get_sale_by_id(session: AsyncSession, store_id: int, sale_id: int) -> Sale | None:
-    """Obtiene una venta con sus productos asociados garantizando el aislamiento por tienda."""
+    """Obtiene una venta con sus productos y fiado asociados garantizando el aislamiento por tienda."""
     stmt = (
         select(Sale)
         .where(Sale.id == sale_id, Sale.store_id == store_id)
-        .options(selectinload(Sale.items).selectinload(SaleItem.product))
+        .options(
+            selectinload(Sale.items).selectinload(SaleItem.product),
+            selectinload(Sale.receivable).selectinload(Receivable.customer),
+            selectinload(Sale.receivable).selectinload(Receivable.payments),
+        )
     )
     return (await session.execute(stmt)).scalar_one_or_none()
 
@@ -379,7 +429,10 @@ async def get_today_sales(
             Sale.created_at >= start_utc,
             Sale.created_at < end_utc,
         )
-        .options(selectinload(Sale.items).selectinload(SaleItem.product))
+        .options(
+            selectinload(Sale.items).selectinload(SaleItem.product),
+            selectinload(Sale.receivable).selectinload(Receivable.customer),
+        )
         .order_by(Sale.created_at.desc(), Sale.consecutive_number.desc())
     )
     result = await session.execute(stmt)
@@ -397,6 +450,7 @@ async def get_today_sales_summary(
     - cantidad_ventas: número de transacciones confirmadas
     - total_efectivo: suma pagada en efectivo
     - total_transferencia: suma pagada por transferencia
+    - total_fiado: suma en fiados por cobrar
     """
     today_sales = await get_today_sales(session, store_id, timezone_str)
 
@@ -407,6 +461,7 @@ async def get_today_sales_summary(
     total_amount = sum(s.total for s in confirmed_sales)
     total_efectivo = sum(s.total for s in confirmed_sales if s.payment_method == "efectivo")
     total_transferencia = sum(s.total for s in confirmed_sales if s.payment_method == "transferencia")
+    total_fiado = sum(s.total for s in confirmed_sales if s.payment_method == "fiado")
 
     return {
         "total_amount": total_amount,
@@ -414,5 +469,6 @@ async def get_today_sales_summary(
         "cancelled_count": len(cancelled_sales),
         "total_efectivo": total_efectivo,
         "total_transferencia": total_transferencia,
+        "total_fiado": total_fiado,
         "sales": today_sales,
     }

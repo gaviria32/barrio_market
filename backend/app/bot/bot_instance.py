@@ -7,6 +7,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.redis import RedisStorage
 from redis.asyncio import Redis
 
+from app.bot.handlers.credit import credit_router
 from app.bot.handlers.inventory import inventory_router
 from app.bot.handlers.menu import menu_router
 from app.bot.handlers.sales import sales_router
@@ -50,6 +51,7 @@ def setup_bot_and_dispatcher() -> tuple[Bot, Dispatcher]:
     # Registrar routers
     dp.include_router(start_router)
     dp.include_router(sales_router)
+    dp.include_router(credit_router)
     dp.include_router(inventory_router)
     dp.include_router(menu_router)
 

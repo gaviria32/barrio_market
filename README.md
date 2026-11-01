@@ -34,20 +34,21 @@ barrio_market/
 │   │   └── versions/
 │   │       ├── 001_initial_schema.py
 │   │       ├── 002_product_unique_active_index.py
-│   │       └── 003_sales_consecutive.py
+│   │       ├── 003_sales_consecutive.py
+│   │       └── 004_credit_management.py
 │   └── app/
 │       ├── main.py                 # FastAPI app, endpoints /health y /telegram/webhook
 │       ├── config.py               # Ajustes centralizados con pydantic-settings
 │       ├── database.py             # Motor AsyncSession y Base declarativa
-│       ├── models/                 # Modelos SQLAlchemy (stores, users, products, sales, cash_movements, etc.)
-│       ├── services/               # Lógica de negocio (store_service, product_service, sales_service, audit_service)
+│       ├── models/                 # Modelos SQLAlchemy (stores, users, products, sales, customers, receivables, payments, etc.)
+│       ├── services/               # Lógica de negocio (store, product, sales, customer, credit, audit)
 │       └── bot/                    # Lógica del bot (aiogram 3.x)
 │           ├── bot_instance.py     # Inicializador de Bot, Dispatcher y RedisStorage
 │           ├── middlewares/        # Inyección de DB y autenticación de usuario
-│           ├── states/             # Estados FSM (onboarding, inventory, sales)
-│           ├── keyboards/          # Teclados inline (menu, inventory, sales)
-│           └── handlers/           # Manejadores de /start, /inventario, /venta, /ventas
-└── tests/                          # Suite automatizada con pytest (42 pruebas en PostgreSQL barrio_test)
+│           ├── states/             # Estados FSM (onboarding, inventory, sales, credit)
+│           ├── keyboards/          # Teclados inline (menu, inventory, sales, credit)
+│           └── handlers/           # Manejadores de /start, /inventario, /venta, /ventas, /fiados, /clientes
+└── tests/                          # Suite automatizada con pytest (57 pruebas en PostgreSQL barrio_test)
     ├── conftest.py                 # Fixtures asíncronas con pool NullPool para PostgreSQL
     ├── test_health.py              # Pruebas de endpoint /health y webhook secret
     ├── test_models.py              # Integridad de datos y restricciones CHECK
@@ -57,6 +58,8 @@ barrio_market/
     ├── test_bot_inventory_flow.py  # Flujo conversacional de inventario y navegación
     ├── test_sales.py               # 12 escenarios de ventas, atomicidad, stock y anulaciones
     ├── test_bot_sales_flow.py      # Flujo conversacional completo de venta y consulta de historial
+    ├── test_credit.py              # 12 escenarios de clientes, fiados, abonos atómicos, concurrencia y anulaciones
+    ├── test_bot_credit_flow.py     # Flujo conversacional completo de clientes, fiado en carrito y abonos
     └── test_utils.py               # Utilidades de moneda COP y normalización de texto
 ```
 
@@ -212,5 +215,7 @@ pytest -v
 - `/menu` - Despliega el menú principal de BarrioMarket con accesos a ventas, inventario, fiados, gastos y reportes.
 - `/inventario` - Acceso directo a la gestión de catálogo, búsqueda de productos, movimientos de existencias y alertas de stock bajo.
 - `/venta` - Inicia el flujo conversacional de registro de venta con carrito interactivo.
-- `/ventas` - Consulta el historial de ventas del día actual con totales discriminados por medio de pago (efectivo y transferencia) y detalle de cada comprobante.
+- `/ventas` - Consulta el historial de ventas del día actual con totales discriminados por medio de pago (efectivo, transferencia y fiado) y detalle de cada comprobante.
+- `/fiados` - Panel de cartera y cuentas por cobrar, resumen de deudas pendientes, total recaudado y registro de abonos.
+- `/clientes` - Administración de clientes: listado, búsqueda inteligente, registro con cédula y teléfono opcionales, consulta de saldo individual y estado de crédito.
 

@@ -9,6 +9,8 @@ class SaleCartState(StatesGroup):
     cart_edit_item = State()
     waiting_new_quantity = State()
     waiting_payment_method = State()
+    waiting_customer_selection = State()
+    waiting_new_customer_name = State()
     waiting_confirmation = State()
 
 

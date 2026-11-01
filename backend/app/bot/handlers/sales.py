@@ -13,6 +13,7 @@ from app.bot.keyboards.sales import (
     get_cart_edit_keyboard,
     get_cart_keyboard,
     get_payment_methods_keyboard,
+    get_sale_customer_picker_keyboard,
     get_sale_detail_keyboard,
     get_sale_review_keyboard,
     get_sales_history_keyboard,
@@ -23,6 +24,12 @@ from app.models.product import Product
 from app.models.sale import Sale
 from app.models.store import Store
 from app.models.user import User
+from app.services.customer_service import (
+    DuplicateCustomerError,
+    create_customer,
+    get_customer_by_id as get_customer_by_id_srv,
+    search_customers,
+)
 from app.services.product_service import get_product_by_id, search_products
 from app.services.sales_service import (
     IdempotencyViolationError,
@@ -499,23 +506,24 @@ async def handle_cart_checkout(callback: CallbackQuery, state: FSMContext) -> No
     )
 
 
-@sales_router.callback_query(SaleCartState.waiting_payment_method, F.data.startswith("pay:"))
-async def handle_payment_method_chosen(callback: CallbackQuery, state: FSMContext) -> None:
-    """Paso final: Pantalla de revisión con confirmación explícita."""
-    await callback.answer()
-    if not callback.message:
-        return
-
-    payment_method = callback.data.split(":")[1]
+async def show_sale_review_screen(target: Message, state: FSMContext) -> None:
+    """Despliega la pantalla de confirmación previa para contado o fiado."""
     data = await state.get_data()
     cart = data.get("cart", [])
     total = sum(it["subtotal"] for it in cart)
+    payment_method = data.get("payment_method", "efectivo")
+    customer_name = data.get("customer_name")
 
     action_token = uuid.uuid4().hex[:12]
-    await state.update_data(payment_method=payment_method, action_token=action_token)
+    await state.update_data(action_token=action_token)
     await state.set_state(SaleCartState.waiting_confirmation)
 
-    pm_label = "💵 Efectivo" if payment_method == "efectivo" else "📱 Transferencia"
+    if payment_method == "fiado":
+        pm_label = "📒 Fiado (a crédito)"
+    elif payment_method == "transferencia":
+        pm_label = "📱 Transferencia"
+    else:
+        pm_label = "💵 Efectivo"
 
     lines = [
         "🧾 **Revisión de Venta**\n━━━━━━━━━━━━━━━━━━━━"
@@ -526,15 +534,143 @@ async def handle_payment_method_chosen(callback: CallbackQuery, state: FSMContex
             f"   {it['quantity']} unid. x {format_cop(it['unit_price'])} = `{format_cop(it['subtotal'])}`"
         )
     lines.append("━━━━━━━━━━━━━━━━━━━━")
-    lines.append(f"• **Total a cobrar:** `{format_cop(total)}`")
-    lines.append(f"• **Medio de pago:** {pm_label}\n")
-    lines.append("¿Desea confirmar y registrar esta venta?")
+    lines.append(f"• **Total venta:** `{format_cop(total)}`")
+    lines.append(f"• **Medio de pago:** {pm_label}")
 
-    await callback.message.answer(
+    if payment_method == "fiado" and customer_name:
+        lines.append(f"• **Cliente:** 👤 {customer_name}")
+        lines.append(f"• **Se creará una deuda por:** `{format_cop(total)}`")
+
+    lines.append("\n¿Desea confirmar y registrar esta operación?")
+
+    await target.answer(
         "\n".join(lines),
         reply_markup=get_sale_review_keyboard(action_token),
         parse_mode="Markdown",
     )
+
+
+@sales_router.callback_query(SaleCartState.waiting_payment_method, F.data.startswith("pay:"))
+async def handle_payment_method_chosen(
+    callback: CallbackQuery,
+    session: AsyncSession,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Selección de medio de pago: si es fiado, pide cliente; si no, va a revisión."""
+    await callback.answer()
+    if not callback.message or not current_store:
+        return
+
+    payment_method = callback.data.split(":")[1]
+
+    if payment_method == "fiado":
+        await state.update_data(payment_method="fiado")
+        await state.set_state(SaleCartState.waiting_customer_selection)
+        customers = await search_customers(session, current_store.id, active_only=True, limit=20)
+        if not customers:
+            await callback.message.answer(
+                "📒 **Venta a Crédito (Fiado)**\n\n"
+                "Aún no tiene clientes registrados para fiarles.\n"
+                "Por favor escriba el **nombre del cliente** para crearlo de inmediato:",
+                parse_mode="Markdown",
+            )
+            await state.set_state(SaleCartState.waiting_new_customer_name)
+            return
+
+        await callback.message.answer(
+            "📒 **Venta a Crédito (Fiado)**\n\n"
+            "Seleccione el cliente a quien le registrará este fiado, o cree uno nuevo:",
+            reply_markup=get_sale_customer_picker_keyboard(customers, page=0),
+            parse_mode="Markdown",
+        )
+        return
+
+    await state.update_data(payment_method=payment_method, customer_id=None, customer_name=None)
+    await show_sale_review_screen(callback.message, state)
+
+
+@sales_router.callback_query(SaleCartState.waiting_customer_selection, F.data.startswith("pay:c_sel:"))
+async def handle_sale_customer_selected(
+    callback: CallbackQuery,
+    session: AsyncSession,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Cliente seleccionado para la venta fiada."""
+    await callback.answer()
+    if not callback.message or not current_store:
+        return
+
+    cust_id = int(callback.data.split(":")[2])
+    customer = await get_customer_by_id_srv(session, current_store.id, cust_id)
+    if not customer:
+        await callback.message.answer("Cliente no encontrado.")
+        return
+
+    await state.update_data(customer_id=customer.id, customer_name=customer.display_name)
+    await show_sale_review_screen(callback.message, state)
+
+
+@sales_router.callback_query(SaleCartState.waiting_customer_selection, F.data.startswith("pay:c_pg:"))
+async def handle_sale_customer_pagination(
+    callback: CallbackQuery,
+    session: AsyncSession,
+    current_store: Store | None,
+) -> None:
+    """Paginación de clientes en la selección de fiado."""
+    await callback.answer()
+    if not callback.message or not current_store:
+        return
+
+    page = int(callback.data.split(":")[2])
+    customers = await search_customers(session, current_store.id, active_only=True, limit=50)
+    await callback.message.edit_reply_markup(
+        reply_markup=get_sale_customer_picker_keyboard(customers, page=page)
+    )
+
+
+@sales_router.callback_query(SaleCartState.waiting_customer_selection, F.data == "pay:c_new")
+async def handle_sale_customer_new_prompt(callback: CallbackQuery, state: FSMContext) -> None:
+    """Pide el nombre del nuevo cliente al vuelo."""
+    await callback.answer()
+    if not callback.message:
+        return
+    await state.set_state(SaleCartState.waiting_new_customer_name)
+    await callback.message.answer(
+        "➕ **Nuevo cliente para fiado**\n\n"
+        "Escriba el nombre del nuevo cliente (ejemplo: *Don Jaime Pérez*):",
+        parse_mode="Markdown",
+    )
+
+
+@sales_router.message(SaleCartState.waiting_new_customer_name, F.text, ~F.text.startswith("/"))
+async def handle_sale_new_customer_name_input(
+    message: Message,
+    session: AsyncSession,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Crea el cliente al vuelo y avanza a la pantalla de revisión."""
+    if not current_store or not message.text:
+        return
+    raw_name = message.text.strip()
+    if len(raw_name) < 2:
+        await message.answer("El nombre debe tener al menos 2 letras. Escríbalo de nuevo:")
+        return
+
+    try:
+        new_cust = await create_customer(session, current_store.id, name=raw_name)
+    except DuplicateCustomerError:
+        customers = await search_customers(session, current_store.id, query_text=raw_name, active_only=True)
+        if customers:
+            new_cust = customers[0]
+        else:
+            await message.answer("Ya tiene un cliente con ese nombre. Escriba otro nombre o agregue apellido:")
+            return
+
+    await state.update_data(customer_id=new_cust.id, customer_name=new_cust.display_name)
+    await show_sale_review_screen(message, state)
 
 
 @sales_router.callback_query(SaleCartState.waiting_confirmation, F.data.startswith("s:ok:"))
@@ -549,6 +685,7 @@ async def handle_sale_confirm(
     Ejecuta la venta transaccional:
     - Revalida stock con SELECT FOR UPDATE.
     - Descuenta existencias, guarda venta y movimientos.
+    - Si es fiado, genera Receivable y no toca caja.
     - Idempotencia garantizada por token.
     """
     await callback.answer()
@@ -567,6 +704,8 @@ async def handle_sale_confirm(
 
     cart = data.get("cart", [])
     payment_method = data.get("payment_method", "efectivo")
+    customer_id = data.get("customer_id")
+    customer_name = data.get("customer_name")
     idemp_key = f"sale:{current_store.id}:{token}"
 
     sale_items_payload = [
@@ -581,6 +720,7 @@ async def handle_sale_confirm(
             user_id=current_user.id,
             items=sale_items_payload,
             payment_method=payment_method,
+            customer_id=customer_id,
             idempotency_key=idemp_key,
         )
     except InsufficientStockSaleError as isse:
@@ -611,14 +751,25 @@ async def handle_sale_confirm(
     # Limpiar estado FSM al haber completado con éxito
     await state.clear()
 
-    pm_name = "Efectivo" if sale.payment_method == "efectivo" else "Transferencia"
-    success_text = (
-        f"✅ **¡Venta {sale.invoice_code} registrada con éxito!** 🎉\n\n"
-        f"• Total cobrado: `{format_cop(sale.total)}`\n"
-        f"• Medio de pago: {pm_name}\n"
-        f"• Hora: {sale.formatted_time}\n\n"
-        "El inventario y el dinero en caja ya fueron actualizados."
-    )
+    if sale.payment_method == "fiado":
+        c_label = customer_name or (sale.receivable.customer.name if sale.receivable and sale.receivable.customer else "Cliente")
+        success_text = (
+            f"✅ **¡Venta fiada {sale.invoice_code} registrada con éxito!** 📒\n\n"
+            f"• Cliente: **{c_label}**\n"
+            f"• Total fiado: `{format_cop(sale.total)}`\n"
+            f"• Hora: {sale.formatted_time}\n\n"
+            "El inventario fue descontado y la deuda quedó registrada en Fiados.\n"
+            "*(No ingresa dinero en caja hasta registrar los abonos).*"
+        )
+    else:
+        pm_name = "Efectivo" if sale.payment_method == "efectivo" else "Transferencia"
+        success_text = (
+            f"✅ **¡Venta {sale.invoice_code} registrada con éxito!** 🎉\n\n"
+            f"• Total cobrado: `{format_cop(sale.total)}`\n"
+            f"• Medio de pago: {pm_name}\n"
+            f"• Hora: {sale.formatted_time}\n\n"
+            "El inventario y el dinero en caja ya fueron actualizados."
+        )
 
     buttons = [
         [
@@ -673,6 +824,7 @@ async def handle_sales_history(
 
     cancelled_count = summary["cancelled_count"]
     cancelled_str = f" ({cancelled_count} anuladas)" if cancelled_count > 0 else ""
+    fiado_str = f"\n• **Fiado:** `{format_cop(summary.get('total_fiado', 0))}`" if summary.get("total_fiado", 0) > 0 else ""
 
     header = (
         f"📊 **Ventas de Hoy - {current_store.name}**\n"
@@ -680,7 +832,8 @@ async def handle_sales_history(
         f"• **Total ventas confirmadas:** `{format_cop(summary['total_amount'])}`\n"
         f"• **Transacciones:** {summary['confirmed_count']} confirmadas{cancelled_str}\n"
         f"• **Efectivo:** `{format_cop(summary['total_efectivo'])}`\n"
-        f"• **Transferencia:** `{format_cop(summary['total_transferencia'])}`\n"
+        f"• **Transferencia:** `{format_cop(summary['total_transferencia'])}`"
+        f"{fiado_str}\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         "Seleccione una venta para ver su detalle:"
     )
@@ -710,7 +863,12 @@ async def handle_view_sale_detail(
         return
 
     status_icon = "🟢 Confirmada" if sale.status == "confirmada" else "🔴 ANULADA"
-    pm_name = "💵 Efectivo" if sale.payment_method == "efectivo" else "📱 Transferencia"
+    if sale.payment_method == "fiado":
+        pm_name = "📒 Fiado (a crédito)"
+    elif sale.payment_method == "transferencia":
+        pm_name = "📱 Transferencia"
+    else:
+        pm_name = "💵 Efectivo"
 
     lines = [
         f"🧾 **Detalle de Venta {sale.invoice_code}**",
@@ -718,9 +876,17 @@ async def handle_view_sale_detail(
         f"• **Fecha y hora:** {sale.formatted_datetime}",
         f"• **Estado:** {status_icon}",
         f"• **Medio de pago:** {pm_name}",
-        "━━━━━━━━━━━━━━━━━━━━",
-        "**Productos vendidos:**",
     ]
+
+    if sale.payment_method == "fiado" and sale.receivable:
+        cust_name = sale.receivable.customer.display_name if sale.receivable.customer else "Cliente"
+        rec_status = "Pagada ✅" if sale.receivable.status == "pagada" else ("Pendiente ⏳" if sale.receivable.status == "pendiente" else "Anulada 🚫")
+        lines.append(f"• **Cliente:** 👤 {cust_name}")
+        lines.append(f"• **Estado fiado:** {rec_status}")
+        lines.append(f"• **Saldo por cobrar:** `{format_cop(sale.receivable.pending_balance)}`")
+
+    lines.append("━━━━━━━━━━━━━━━━━━━━")
+    lines.append("**Productos vendidos:**")
 
     for it in sale.items:
         prod_name = f"{it.product.name} ({it.product.presentation})" if it.product else "Producto"

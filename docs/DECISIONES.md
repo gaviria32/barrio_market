@@ -109,3 +109,40 @@ Este documento registra todas las decisiones de arquitectura, diseño y reglas d
   - Se asienta el evento en `audit_log`.
   - La venta anulada se excluye automáticamente de los totales de ventas e ingresos del día, pero permanece visible con tachado y etiqueta `[ANULADA]` en el historial.
 
+---
+
+## 10. Módulo de Fiados, Clientes y Gestión de Deudas (Fase 3)
+- **Aislamiento Multi-tienda:** Todos los clientes (`Customer`), deudas (`Receivable`) y abonos (`Payment`) pertenecen estrictamente a un `store_id`. Ningún tendero puede visualizar ni operar clientes o deudas de otra tienda.
+- **Identificación y Unicidad de Clientes:**
+  - El nombre completo es obligatorio.
+  - La cédula de ciudadanía (`document_id`) y el número de teléfono o celular (`phone`) son completamente opcionales en el bot (con botón interactivo "⏩ Omitir").
+  - Si se suministra la cédula de ciudadanía, se valida unicidad en la tienda mediante un índice único parcial en PostgreSQL:
+    `CREATE UNIQUE INDEX uq_customers_active_store_doc ON customers(store_id, document_id) WHERE is_active = true AND document_id IS NOT NULL;`
+  - Búsqueda insensible a mayúsculas y acentos (`normalize_for_search`) sobre el nombre del cliente o documento.
+- **Protección Histórica de Clientes:**
+  - Los clientes nunca se eliminan físicamente si tienen historial financiero (deudas registradas o abonos asociados). Si se intenta borrar un cliente con historial, el sistema rechaza la operación y ofrece la desactivación lógica (`is_active = False`).
+  - Los clientes desactivados no aparecen en la búsqueda de clientes para nuevas ventas a crédito ni en alertas de cobro.
+- **Venta Fiada (Medio de pago "Fiado"):**
+  - Requiere obligatoriamente un cliente activo (`is_active = True`).
+  - Genera un registro en `receivables` con `amount = sale.total`, `status = 'pendiente'`.
+  - Descuenta el inventario y genera los movimientos de inventario (`inventory_movements` de tipo `venta`).
+  - **No genera ningún movimiento de caja (`cash_movements`) en el momento de la venta fiada**, ya que no ingresó dinero real a la tienda en ese instante.
+- **Abonos a Deudas:**
+  - Se registran sobre una deuda específica del cliente.
+  - El monto del abono debe ser un número entero positivo mayor a cero y no puede superar el saldo pendiente actual (`amount <= receivable.pending_balance`).
+  - Medios de pago para abonos: estrictamente `efectivo` o `transferencia`.
+  - **Ingreso a Caja:** Cada abono confirmado genera un movimiento de caja `cash_movements` de tipo `entrada` con categoría `abono_deuda` y el canal correspondiente, incrementando el efectivo o saldo bancario de la tienda.
+  - Al liquidarse el saldo pendiente (`pending_balance == 0`), la deuda pasa automáticamente a estado `pagada`.
+- **Control de Concurrencia en Abonos:**
+  - Para evitar que dos abonos simultáneos sobre la misma deuda provoquen sobrepagos o saldos inconsistentes, el servicio bloquea la fila de la deuda mediante `SELECT ... FOR UPDATE` y revalida el saldo dentro de la transacción atómica antes de crear el `Payment`.
+- **Anulación de Ventas Fiadas:**
+  - Si la venta fiada **no tiene abonos** (`paid_amount == 0`), se permite su anulación con motivo obligatorio:
+    * Se repone el stock del producto (`inventory_movements` de tipo `anulación`).
+    * La deuda se marca como `anulada` (`receivable.status = 'anulada'`).
+    * La venta se marca como `anulada` (`sale.status = 'anulada'`).
+    * **No genera salida de caja** (no se devuelve dinero que nunca ingresó).
+  - Si la venta fiada **ya tiene al menos un abono registrado**, la anulación de la venta se **rechaza estrictamente** para preservar la integridad contable del dinero ya recaudado. Se informa al tendero que la venta no puede ser anulada.
+- **Idempotencia en Abonos:**
+  - Cada operación de abono genera una clave de idempotencia única `pay:{store_id}:{action_token}` que previene registros duplicados ante doble toque de botón en Telegram.
+
+

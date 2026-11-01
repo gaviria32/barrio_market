@@ -50,7 +50,6 @@ async def handle_menu_callbacks(
     action = callback.data.split(":")[1] if callback.data else ""
 
     messages = {
-        "credit": "📒 **Módulo de Fiados:** Se implementará en la Fase 3.",
         "expense": "💸 **Módulo de Gastos:** Se implementará en la Fase 4.",
         "report": "📊 **Módulo de Informes:** Se implementará en la Fase 4.",
     }
