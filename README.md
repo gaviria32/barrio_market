@@ -171,10 +171,29 @@ python run_polling.py
 
 ---
 
-## 🧪 Ejecución de Pruebas Automatizadas
+## 🧪 Ejecución de Pruebas Automatizadas (PostgreSQL barrio_test)
 
-Las pruebas no requieren que PostgreSQL o Redis estén activos externamente, ya que utilizan SQLite asíncrono en memoria para una ejecución ultrarrápida:
+Las pruebas corren contra una base de datos aislada en **PostgreSQL (`barrio_test`)**:
 
+### 1. Preparar la base de datos de pruebas en Docker:
+Asegúrate de que el contenedor de PostgreSQL esté activo:
+```bash
+docker compose up -d postgres
+```
+
+Para crear la base de datos `barrio_test`, puedes ejecutar el script automatizado:
+```bash
+python scripts/setup_test_db.py
+```
+O directamente desde la consola de PostgreSQL en Docker:
+```bash
+docker compose exec postgres psql -U barrio_user -d barrio_db -c "CREATE DATABASE barrio_test OWNER barrio_user;"
+```
+
+*(Nota: los nuevos contenedores creados con `docker compose up -d` la inicializan automáticamente gracias al script montado en `docker-entrypoint-initdb.d/init-test-db.sh`)*.
+
+### 2. Ejecutar la suite de pruebas:
 ```bash
 pytest -v
 ```
+*(Si PostgreSQL no estuviese disponible temporalmente, el runner cuenta con un mecanismo de fallback a SQLite en memoria para no bloquear verificaciones unitarias locales).*

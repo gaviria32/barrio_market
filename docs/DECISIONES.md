@@ -59,3 +59,19 @@ Este documento registra todas las decisiones de arquitectura, diseño y reglas d
 ## 7. Requisitos y Resiliencia de la Mini App en Telegram
 - **Validación Estricta de URL:** Telegram exige que los botones `web_app` y el `MenuButtonWebApp` utilicen exclusivamente URLs públicas bajo protocolo `https://`. Telegram rechaza en tiempo de envío `localhost`, `127.0.0.1`, IPs privadas y cadenas vacías con excepciones `TelegramBadRequest`.
 - **Degradación Elegante:** Si `MINIAPP_URL` está vacía, no configurada o apunta a `localhost`/redes privadas, el menú principal del bot se genera automáticamente con los 5 botones transaccionales y omite el botón "📱 Abrir panel visual". Del mismo modo, el botón de menú inferior se configura con comandos estándar en lugar de WebApp.
+
+
+---
+
+## 8. Módulo de Inventario (Fase 1)
+- **Stock Exclusivo por Movimientos:** El stock nunca se altera de forma directa ni arbitraria; siempre se modifica en la misma transacción junto con el registro en `inventory_movements` utilizando bloqueo de fila (`SELECT ... FOR UPDATE`) para evitar condiciones de carrera por concurrencia.
+- **Stock Inicial:** La cantidad ingresada al crear un producto se registra de inmediato como un movimiento de tipo `entrada` con el motivo obligatorio `"Inventario inicial"`.
+- **Prohibición Estricta de Stock Negativo:** Ningún movimiento (sea ajuste, pérdida o daño) puede dejar el stock por debajo de cero. Si se intenta, la transacción se cancela y se rechaza informando el stock actual disponible.
+- **Unicidad de Productos Activos:** En una misma tienda no pueden coexistir dos productos activos con el mismo nombre y la misma presentación (insensible a mayúsculas y tildes). Presentaciones distintas (ej. *"Arroz 1 kg"* y *"Arroz 500 g"*) son tratadas como productos completamente independientes. Si un producto se desactiva, su nombre y presentación quedan liberados para crearse nuevamente.
+- **Estados de Inventario:**
+  - `Agotado`: `current_stock == 0` (icono 🔴)
+  - `Bajo`: `0 < current_stock <= min_stock` (icono 🟡)
+  - `Normal`: `current_stock > min_stock` (icono 🟢)
+- **Desactivación Lógica:** Los productos nunca se eliminan físicamente para proteger la integridad histórica de ventas pasadas y auditoría. Su campo `is_active` pasa a `False` y quedan excluidos de búsquedas normales, ventas y alertas.
+- **Paginación en Bot:** Listas de inventario y resultados de búsqueda limitados a un máximo de 8 productos por página mediante teclados inline con botones de navegación anterior/siguiente.
+- **Búsqueda Flexible:** Soporta búsquedas en texto libre y preguntas cotidianas (ej. *"¿cuánto arroz me queda?"*), removiendo palabras interrogativas y comparando términos sin distinguir mayúsculas ni tildes.

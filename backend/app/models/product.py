@@ -40,3 +40,22 @@ class Product(Base, TimestampMixin):
     store = relationship("Store", back_populates="products")
     movements = relationship("InventoryMovement", back_populates="product", cascade="all, delete-orphan")
     sale_items = relationship("SaleItem", back_populates="product")
+
+    @property
+    def stock_status(self) -> str:
+        """Calcula el estado del producto: Agotado (0), Bajo (<= min_stock), Normal (> min_stock)."""
+        if self.current_stock == 0:
+            return "Agotado"
+        if self.current_stock <= self.min_stock:
+            return "Bajo"
+        return "Normal"
+
+    @property
+    def status_label(self) -> str:
+        """Etiqueta visual corta para menús y listas."""
+        status = self.stock_status
+        if status == "Agotado":
+            return "🔴 Agotado"
+        if status == "Bajo":
+            return "🟡 Stock bajo"
+        return "🟢 Normal"
