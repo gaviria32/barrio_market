@@ -30,30 +30,20 @@ async def handle_menu_command(
     )
 
 
-@menu_router.callback_query(F.data.startswith("menu:"))
-async def handle_menu_callbacks(
+@menu_router.callback_query(F.data == "menu:main")
+async def handle_return_to_main_menu(
     callback: CallbackQuery,
     current_user: User | None,
     current_store: Store | None,
 ) -> None:
-    """Maneja las pulsaciones de los botones del menú principal."""
-    # Siempre responder la callback query para remover el spinner de Telegram
+    """Regresa al menú principal."""
     await callback.answer()
-
-    if not current_user or not current_store:
-        if callback.message:
-            await callback.message.answer(
-                "Por favor escriba /start para registrar su tienda primero."
-            )
+    if not current_user or not current_store or not callback.message:
         return
 
-    action = callback.data.split(":")[1] if callback.data else ""
-
-    messages = {
-        "expense": "💸 **Módulo de Gastos:** Se implementará en la Fase 4.",
-        "report": "📊 **Módulo de Informes:** Se implementará en la Fase 4.",
-    }
-
-    response_text = messages.get(action, "Opción seleccionada.")
-    if callback.message:
-        await callback.message.answer(response_text, parse_mode="Markdown")
+    await callback.message.answer(
+        f"📋 **Menú Principal - {current_store.name}**\n\n"
+        "Seleccione la opción que desea gestionar:",
+        reply_markup=get_main_menu_keyboard(),
+        parse_mode="Markdown",
+    )

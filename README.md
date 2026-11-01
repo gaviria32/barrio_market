@@ -35,20 +35,21 @@ barrio_market/
 │   │       ├── 001_initial_schema.py
 │   │       ├── 002_product_unique_active_index.py
 │   │       ├── 003_sales_consecutive.py
-│   │       └── 004_credit_management.py
+│   │       ├── 004_credit_management.py
+│   │       └── 005_expenses_and_reports.py
 │   └── app/
 │       ├── main.py                 # FastAPI app, endpoints /health y /telegram/webhook
 │       ├── config.py               # Ajustes centralizados con pydantic-settings
 │       ├── database.py             # Motor AsyncSession y Base declarativa
-│       ├── models/                 # Modelos SQLAlchemy (stores, users, products, sales, customers, receivables, payments, etc.)
-│       ├── services/               # Lógica de negocio (store, product, sales, customer, credit, audit)
+│       ├── models/                 # Modelos SQLAlchemy (stores, users, products, sales, customers, expenses, cash, etc.)
+│       ├── services/               # Lógica de negocio (store, product, sales, customer, credit, expense, report, audit)
 │       └── bot/                    # Lógica del bot (aiogram 3.x)
 │           ├── bot_instance.py     # Inicializador de Bot, Dispatcher y RedisStorage
 │           ├── middlewares/        # Inyección de DB y autenticación de usuario
-│           ├── states/             # Estados FSM (onboarding, inventory, sales, credit)
-│           ├── keyboards/          # Teclados inline (menu, inventory, sales, credit)
-│           └── handlers/           # Manejadores de /start, /inventario, /venta, /ventas, /fiados, /clientes
-└── tests/                          # Suite automatizada con pytest (57 pruebas en PostgreSQL barrio_test)
+│           ├── states/             # Estados FSM (onboarding, inventory, sales, credit, expenses)
+│           ├── keyboards/          # Teclados inline (menu, inventory, sales, credit, expenses, reports)
+│           └── handlers/           # Manejadores de /start, /inventario, /venta, /ventas, /fiados, /clientes, /gastos, /informes
+└── tests/                          # Suite automatizada con pytest (70 pruebas en PostgreSQL barrio_test)
     ├── conftest.py                 # Fixtures asíncronas con pool NullPool para PostgreSQL
     ├── test_health.py              # Pruebas de endpoint /health y webhook secret
     ├── test_models.py              # Integridad de datos y restricciones CHECK
@@ -60,6 +61,9 @@ barrio_market/
     ├── test_bot_sales_flow.py      # Flujo conversacional completo de venta y consulta de historial
     ├── test_credit.py              # 12 escenarios de clientes, fiados, abonos atómicos, concurrencia y anulaciones
     ├── test_bot_credit_flow.py     # Flujo conversacional completo de clientes, fiado en carrito y abonos
+    ├── test_expenses.py            # Registro de gastos, categorías, salidas de caja, idempotencia y aislamiento
+    ├── test_reports.py             # Informes de ventas (excluyendo anuladas), gastos y resumen financiero
+    ├── test_bot_expenses_and_reports_flow.py # Flujos conversacionales guiados de gastos e informes
     └── test_utils.py               # Utilidades de moneda COP y normalización de texto
 ```
 
@@ -218,4 +222,6 @@ pytest -v
 - `/ventas` - Consulta el historial de ventas del día actual con totales discriminados por medio de pago (efectivo, transferencia y fiado) y detalle de cada comprobante.
 - `/fiados` - Panel de cartera y cuentas por cobrar, resumen de deudas pendientes, total recaudado y registro de abonos.
 - `/clientes` - Administración de clientes: listado, búsqueda inteligente, registro con cédula y teléfono opcionales, consulta de saldo individual y estado de crédito.
+- `/gastos` - Módulo de gastos: registro con concepto, categoría, medio de pago y notas opcionales, con consulta de gastos recientes.
+- `/informes` - Informes y reportes: resumen financiero y arqueo de caja, informe de ventas por medio de pago (excluyendo anuladas) e informe de gastos por categoría.
 

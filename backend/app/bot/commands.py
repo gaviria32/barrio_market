@@ -21,6 +21,8 @@ async def configure_bot_ui(bot: Bot) -> None:
         BotCommand(command="ventas", description="Ver ventas y resumen de hoy"),
         BotCommand(command="fiados", description="Consultar deudas y registrar abonos"),
         BotCommand(command="clientes", description="Administrar clientes de la tienda"),
+        BotCommand(command="gastos", description="Registrar y consultar gastos"),
+        BotCommand(command="informes", description="Ver informes de ventas, gastos y balance"),
     ]
     try:
         await bot.set_my_commands(commands)

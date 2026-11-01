@@ -145,4 +145,38 @@ Este documento registra todas las decisiones de arquitectura, diseño y reglas d
 - **Idempotencia en Abonos:**
   - Cada operación de abono genera una clave de idempotencia única `pay:{store_id}:{action_token}` que previene registros duplicados ante doble toque de botón en Telegram.
 
+---
+
+## 11. Módulo de Gastos e Informes Financieros (Fase 4)
+- **Aislamiento Multi-tienda:** Todos los gastos (`Expense`), movimientos de caja (`CashMovement`) e informes pertenecen estrictamente al `store_id` de la tienda activa.
+- **Registro y Categorización de Gastos:**
+  - Concepto obligatorio (título breve de la salida de dinero).
+  - Categorías predefinidas útiles para tiendas de barrio colombianas: `Servicios públicos`, `Arriendo`, `Transporte`, `Compra de elementos`, `Mantenimiento`, `Otros`.
+  - Valor entero positivo en pesos colombianos (`amount > 0` COP).
+  - Medios de pago admitidos: `efectivo` o `transferencia`.
+  - Descripción o notas adicionales completamente opcional (con botón interactivo "⏩ Omitir").
+- **Impacto Financiero Atómico en Caja:**
+  - Cada gasto confirmado genera de forma atómica e indivisible un movimiento en `cash_movements` (`movement_type = 'salida'`), asociando el concepto, la categoría y el medio de pago correspondiente.
+  - Los gastos en efectivo descuentan de la caja física (`caja_efectivo_neta`), mientras que los gastos por transferencia descuentan de las cuentas bancarias (`bancos_transferencia_neta`).
+  - Se registra pista de auditoría en `audit_log` y se protege contra reintentos por doble clic mediante `IdempotencyKey`.
+- **Informes de Ventas:**
+  - Agrupación por periodos temporales basados en la zona horaria `America/Bogota` (`hoy`, `ayer`, `esta_semana`, `este_mes`).
+  - Total vendido y cantidad de transacciones.
+  - Desglose por medio de pago: `efectivo`, `transferencia` y `fiado`.
+  - **Exclusión Estricta de Anuladas:** Las ventas con estado `anulada` son excluidas de los totales e ingresos, pero se informa su cantidad y valor como métrica de auditoría.
+- **Informes de Gastos:**
+  - Total de gastos del periodo y cantidad de operaciones.
+  - Desglose por categoría ordenado de mayor a menor valor, indicando el monto total y el porcentaje de participación sobre el gasto total.
+  - Desglose por canal de egreso (efectivo vs transferencia).
+- **Cuadre Financiero y Diferenciación de Fiados vs Abonos (Regla Anti-Duplicidad):**
+  - **Ventas Totales:** Reflejan todo lo facturado en el periodo (contado + fiado).
+  - **Ingresos Reales a Caja:** Solo suman el dinero efectivamente recibido en el periodo: ventas de contado (efectivo y transferencia) más abonos de deudas recaudados.
+  - **Ventas Fiadas:** No se contabilizan como dinero en caja en el momento de la venta; se registran como cartera por cobrar otorgada.
+  - **Abonos:** Se contabilizan como ingresos reales en la fecha en que se pagan, garantizando que el dinero nunca se duplique ni se anticipe antes de su recaudo.
+  - **Flujo de Caja Neto:** `Total Ingresos Reales - Total Gastos Pagados`.
+  - **Arqueo Discriminado:**
+    * `Caja en efectivo = (Ventas contado efectivo + Abonos efectivo) - Gastos efectivo`.
+    * `Bancos / Transferencia = (Ventas contado transferencia + Abonos transferencia) - Gastos transferencia`.
+
+
 
