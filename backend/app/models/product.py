@@ -59,6 +59,16 @@ class Product(Base, TimestampMixin):
         return "Normal"
 
     @property
+    def status(self) -> str:
+        """Alias en minúsculas ('agotado', 'bajo', 'normal') para la API / Mini App."""
+        return self.stock_status.lower()
+
+    @property
+    def display_status(self) -> str:
+        """Alias para el estado legible."""
+        return self.stock_status
+
+    @property
     def status_label(self) -> str:
         """Etiqueta visual corta para menús y listas."""
         status = self.stock_status

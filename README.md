@@ -26,6 +26,12 @@ barrio_market/
 ├── pytest.ini                      # Configuración de pruebas
 ├── docs/
 │   └── DECISIONES.md               # Registro formal de decisiones técnicas y de negocio
+├── frontend/                       # Telegram Mini App (React + Vite + TypeScript)
+│   ├── src/
+│   │   ├── components/             # Layout con barra de 5 pestañas y componentes UI
+│   │   ├── lib/                    # SDK Telegram WebApp, cliente API REST y formatters
+│   │   └── screens/                # Inicio, Inventario, Ventas, Fiados, Reportes, Gastos/Caja
+│   └── package.json
 ├── backend/
 │   ├── alembic.ini                 # Configuración de migraciones
 │   ├── requirements.txt            # Dependencias del backend y pruebas
@@ -38,10 +44,12 @@ barrio_market/
 │   │       ├── 004_credit_management.py
 │   │       └── 005_expenses_and_reports.py
 │   └── app/
-│       ├── main.py                 # FastAPI app, endpoints /health y /telegram/webhook
+│       ├── main.py                 # FastAPI app, endpoints /health, /telegram/webhook y /api/miniapp
+│       ├── auth_tma.py             # Autenticación criptográfica HMAC-SHA256 de initData
 │       ├── config.py               # Ajustes centralizados con pydantic-settings
 │       ├── database.py             # Motor AsyncSession y Base declarativa
 │       ├── models/                 # Modelos SQLAlchemy (stores, users, products, sales, customers, expenses, cash, etc.)
+│       ├── routers/                # Router REST de la Mini App (/api/miniapp/*)
 │       ├── services/               # Lógica de negocio (store, product, sales, customer, credit, expense, report, audit)
 │       └── bot/                    # Lógica del bot (aiogram 3.x)
 │           ├── bot_instance.py     # Inicializador de Bot, Dispatcher y RedisStorage
@@ -49,7 +57,7 @@ barrio_market/
 │           ├── states/             # Estados FSM (onboarding, inventory, sales, credit, expenses)
 │           ├── keyboards/          # Teclados inline (menu, inventory, sales, credit, expenses, reports)
 │           └── handlers/           # Manejadores de /start, /inventario, /venta, /ventas, /fiados, /clientes, /gastos, /informes
-└── tests/                          # Suite automatizada con pytest (70 pruebas en PostgreSQL barrio_test)
+└── tests/                          # Suite automatizada con pytest (75 pruebas en PostgreSQL barrio_test)
     ├── conftest.py                 # Fixtures asíncronas con pool NullPool para PostgreSQL
     ├── test_health.py              # Pruebas de endpoint /health y webhook secret
     ├── test_models.py              # Integridad de datos y restricciones CHECK
@@ -64,14 +72,13 @@ barrio_market/
     ├── test_expenses.py            # Registro de gastos, categorías, salidas de caja, idempotencia y aislamiento
     ├── test_reports.py             # Informes de ventas (excluyendo anuladas), gastos y resumen financiero
     ├── test_bot_expenses_and_reports_flow.py # Flujos conversacionales guiados de gastos e informes
+    ├── test_miniapp_api.py         # 5 pruebas de autenticación HMAC-SHA256 y endpoints REST de la Mini App
     └── test_utils.py               # Utilidades de moneda COP y normalización de texto
 ```
 
 ---
 
 ## 🚀 Puesta en Marcha
-
-### Opción 1: Con Docker Compose (Recomendado para entornos con Docker)
 
 ## 🐳 Docker: instalación y verificación
 
@@ -150,40 +157,191 @@ Debe listar tablas como `stores`, `users`, `products` y `sales`.
 python run_polling.py
 ```
 
-### Opción 2: Ejecución Local en Desarrollo
+## ☁️ Requisitos previos de la Mini App
 
-1. **Crear entorno virtual e instalar dependencias:**
-```bash
-python -m venv .venv
-# En Windows:
-.\.venv\Scripts\activate
-# En Linux/macOS:
-source .venv/bin/activate
+Además de Docker (ver sección anterior), la Mini App necesita lo siguiente.
 
-pip install -r backend/requirements.txt
+### Node.js
+
+1. Descargar la versión **LTS** desde nodejs.org e instalarla.
+2. Reabrir PowerShell y comprobar:
+```powershell
+node --version
+npm --version
 ```
 
-2. **Configurar `.env`:**
-Configura tu `BOT_TOKEN` obtenido de [@BotFather](https://t.me/BotFather) y las URLs de conexión a PostgreSQL y Redis.
+### Cloudflared (túnel HTTPS)
 
-3. **Ejecutar migraciones de base de datos:**
-```bash
+Telegram solo abre Mini Apps con direcciones **HTTPS públicas**, no con `localhost`. Cloudflare Tunnel crea una dirección HTTPS temporal que apunta al computador, sin cuenta y sin costo.
+
+1. Instalar:
+```powershell
+winget install Cloudflare.cloudflared
+```
+2. **Cerrar y volver a abrir PowerShell** (si no, no reconoce el comando) y comprobar:
+```powershell
+cloudflared --version
+```
+
+> La dirección del túnel rápido **cambia cada vez que se inicia** y solo funciona mientras el túnel está en ejecución y el computador encendido. No tiene garantía de disponibilidad: es solo para desarrollo y demostraciones.
+
+### Configuración inicial (una sola vez)
+
+1. Crear el entorno virtual e instalar dependencias del backend:
+```powershell
+python -m venv .venv
+.\.venv\Scripts\activate
+pip install -r backend\requirements.txt
+```
+2. Instalar dependencias del frontend:
+```powershell
+cd frontend
+npm install
+cd ..
+```
+3. Copiar `.env.example` a `.env` y completar `BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` y las URLs de PostgreSQL y Redis con `localhost` (ver sección de Docker). `MINIAPP_URL` se puede dejar vacío: el script de la Opción A lo completa solo; en la Opción B se completa a mano.
+4. Verificar que `frontend/vite.config.ts` incluye el dominio del túnel y el proxy hacia el backend:
+```ts
+server: {
+  port: 5173,
+  allowedHosts: ['.trycloudflare.com'],
+  proxy: {
+    '/api': { target: 'http://localhost:8000', changeOrigin: true },
+  },
+},
+```
+Sin `allowedHosts`, Vite responde "Blocked request. This host is not allowed".
+
+---
+
+## 🚀 Puesta en marcha en desarrollo
+
+Hay dos formas de iniciar el proyecto completo: con el script `dev.ps1` (un solo comando) o de forma manual (cuatro terminales). Ambas dejan en ejecución los mismos cuatro servicios:
+
+| Servicio | Función | Puerto |
+|---|---|---|
+| Backend (FastAPI) | API de la Mini App | 8000 |
+| Frontend (Vite) | Interfaz de la Mini App | 5173 |
+| Túnel (Cloudflare) | Dirección HTTPS pública hacia el frontend | — |
+| Bot (aiogram) | Bot de Telegram en modo polling | — |
+
+PostgreSQL y Redis corren aparte en Docker. **Docker Desktop debe estar abierto** antes de empezar.
+
+### Opción A: con el script `dev.ps1` (recomendada)
+
+Desde la carpeta del proyecto:
+
+```powershell
+.\dev.ps1
+```
+
+El script:
+
+1. Comprueba que Docker esté activo y levanta PostgreSQL y Redis.
+2. Aplica las migraciones pendientes (`alembic upgrade head`).
+3. Inicia el backend y el frontend en segundo plano.
+4. Crea el túnel HTTPS y **escribe la dirección obtenida en `MINIAPP_URL` del `.env`**.
+5. Inicia el bot en esa misma terminal.
+
+Cuando aparece **"Todo listo. Mini App: https://..."**, ir a Telegram, escribir `/menu` y abrir el panel con el botón **"Abrir panel visual"**.
+
+Para apagar todo: **`Ctrl + C`** en esa terminal. Detiene el bot, el backend, el frontend y el túnel. PostgreSQL y Redis siguen activos; para apagarlos: `docker compose stop`.
+
+Notas:
+
+- Los registros del backend, el frontend y el túnel se guardan en la carpeta `logs/` (por ejemplo `logs\backend.err.log`). Revisarlos si el panel muestra errores.
+- Si PowerShell bloquea la ejecución del script:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\dev.ps1
+```
+- Si la ventana se cierra a la fuerza (sin `Ctrl + C`) pueden quedar procesos vivos y la próxima vez aparecerá "puerto ocupado". Para limpiarlos:
+```powershell
+foreach ($port in 8000,5173) { Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force } }
+Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force
+```
+- El script no ejecuta `npm install`: se hace una sola vez en la configuración inicial.
+
+### Opción B: manual (cuatro terminales)
+
+Abrir Docker Desktop y, en la primera terminal, desde la raíz del proyecto:
+
+```powershell
+docker compose up -d postgres redis
+docker compose ps
+```
+
+Ambos servicios deben aparecer como `Up (healthy)`. Luego aplicar migraciones:
+
+```powershell
+.\.venv\Scripts\activate
 cd backend
 alembic upgrade head
 cd ..
 ```
 
-4. **Iniciar el Backend FastAPI:**
-```bash
+Iniciar cada servicio **en su propia terminal** (activar el entorno virtual en las de Python), en este orden:
+
+**Terminal 1: Backend**
+```powershell
+.\.venv\Scripts\activate
 uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --reload
 ```
+Comprobar: `curl http://localhost:8000/health` debe responder `200`.
 
-5. **Iniciar el Bot en modo Polling (en una terminal separada):**
-```bash
+**Terminal 2: Frontend**
+```powershell
+cd frontend
+npm run dev
+```
+Debe mostrar `Local: http://localhost:5173/`.
+
+**Terminal 3: Túnel**
+```powershell
+cloudflared tunnel --url http://localhost:5173
+```
+Copiar la dirección `https://algo-aleatorio.trycloudflare.com` que aparece dentro del recuadro. No cerrar esta terminal.
+
+**Configurar la dirección en el `.env`** (sin barra final ni espacios):
+```dotenv
+MINIAPP_URL=https://algo-aleatorio.trycloudflare.com
+```
+
+**Terminal 4: Bot** (se inicia después de actualizar el `.env`, porque lee `MINIAPP_URL` al arrancar)
+```powershell
+.\.venv\Scripts\activate
 python run_polling.py
 ```
 
----
+En Telegram, escribir `/menu` y abrir el panel con **"Abrir panel visual"**. Para apagar, `Ctrl + C` en cada terminal y `docker compose stop` si se desea detener la base de datos.
+
+> Cada vez que se reinicia el túnel, la dirección cambia: hay que actualizar `MINIAPP_URL`, reiniciar el bot y volver a escribir `/menu` (los menús anteriores conservan la dirección vieja).
+
+### Verificar que todo funciona
+
+| Comprobación | Resultado esperado |
+|---|---|
+| `docker compose ps` | PostgreSQL y Redis en `Up (healthy)` |
+| `curl http://localhost:8000/health` | Respuesta `200` |
+| Abrir `http://localhost:5173` en el navegador | Carga la página de la Mini App |
+| Abrir la dirección del túnel en el navegador | Muestra el aviso de abrir el panel desde Telegram |
+| `/menu` en Telegram | Aparece el botón "Abrir panel visual" |
+| Abrir el panel desde el botón | Carga el inicio con los datos de la tienda |
+| Registrar una venta en el bot y recargar el panel | La venta aparece y las cifras coinciden con el resumen del bot |
+
+### Problemas frecuentes
+
+| Síntoma | Causa probable | Solución |
+|---|---|---|
+| `Blocked request. This host ... is not allowed` | El dominio del túnel no está en `allowedHosts` | Agregar `.trycloudflare.com` en `frontend/vite.config.ts` y reiniciar el frontend |
+| `ECONNREFUSED` en la terminal de Vite | El backend no está corriendo | Iniciar el backend (puerto 8000) |
+| `rechazó la conexión` al abrir la dirección del túnel | El túnel se cerró y su dirección dejó de existir | Crear un túnel nuevo, actualizar `MINIAPP_URL`, reiniciar el bot y escribir `/menu` |
+| El botón "Abrir panel visual" no aparece | `MINIAPP_URL` vacía, con `localhost` o no se reinició el bot | Configurar una dirección `https://` pública, reiniciar el bot y escribir `/menu` |
+| `Web App URL ... is invalid` | La dirección del botón no es HTTPS pública | Usar la dirección del túnel; nunca `localhost` |
+| El panel responde 401 | `BOT_TOKEN` del backend distinto al del bot que abre la Mini App, o reloj del equipo desfasado | Verificar el token en el `.env` y sincronizar la hora de Windows |
+| `cloudflared` no se reconoce como comando | PowerShell abierto antes de instalarlo | Cerrar y volver a abrir PowerShell |
+| `.\dev.ps1` no se puede ejecutar | Política de ejecución de scripts | `powershell -ExecutionPolicy Bypass -File .\dev.ps1` |
+| `No se encontró cloudflared` (al usar el script) | No está instalado o no está en el PATH | `winget install Cloudflare.cloudflared` y reabrir PowerShell |
+| Puerto 8000 o 5173 ocupado | Quedaron procesos de una ejecución anterior | Ejecutar los comandos de limpieza de la Opción A |
 
 ## 🧪 Ejecución de Pruebas Automatizadas (PostgreSQL barrio_test)
 

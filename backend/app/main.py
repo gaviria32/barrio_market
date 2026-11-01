@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.bot.bot_instance import setup_bot_and_dispatcher
 from app.config import get_settings
+from app.routers.miniapp import miniapp_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -42,6 +43,8 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
+
+app.include_router(miniapp_router)
 
 
 @app.get("/health", status_code=status.HTTP_200_OK, tags=["Sistema"])

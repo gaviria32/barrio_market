@@ -178,5 +178,29 @@ Este documento registra todas las decisiones de arquitectura, diseño y reglas d
     * `Caja en efectivo = (Ventas contado efectivo + Abonos efectivo) - Gastos efectivo`.
     * `Bancos / Transferencia = (Ventas contado transferencia + Abonos transferencia) - Gastos transferencia`.
 
+---
+
+## 12. Telegram Mini App y API REST (Fase 5)
+- **Alcance Estricto:** Interfaz web visual responsiva para dispositivos móviles (360 a 430 px) ejecutada dentro de Telegram. Es **exclusivamente de solo lectura** (GET-only). No posee base de datos propia: consume la API REST del backend (`/api/miniapp/*`) reutilizando directamente la lógica contable y de servicios ya construida (`services/`).
+- **Autenticación y Seguridad Criptográfica:**
+  - Header requerido: `Authorization: tma <initData>`.
+  - Validación de firma mediante `HMAC-SHA256` utilizando la clave secreta derivada de `BOT_TOKEN` con el algoritmo oficial de Telegram WebApps.
+  - Expiración de seguridad: los tokens con más de 1 hora de antigüedad (`auth_date`) son rechazados automáticamente con HTTP 401.
+  - Comparación en tiempo constante (`hmac.compare_digest`) para prevenir ataques de temporización (timing attacks).
+  - El `store_id` se extrae **siempre** a través del usuario autenticado en base de datos (`telegram_id`). El cliente frontend nunca envía ni manipula el `store_id`.
+  - Modo Mock en desarrollo: solo habilitado si `ENVIRONMENT=development` para pruebas locales o en entornos sin acceso a Telegram (`mock:tg_id=...`). En producción se rechaza cualquier intento de simulación.
+- **Reglas Financieras Inmutables en la Interfaz Visual:**
+  - Las cifras del panel visual coinciden al centavo con los informes y arqueos diarios del bot.
+  - Las ventas anuladas no suman en ningún total de venta ni ingreso.
+  - *"Ventas"* incluye las ventas fiadas. *"Dinero recibido"* incluye abonos a deudas y excluye fiados.
+  - *"Fiados pendientes"* refleja el **saldo actual total de cartera**: nunca se acumula ni suma por rangos de fechas o periodos (ya que es una foto de balance en el tiempo).
+  - Todos los montos se formatean en COP sin decimales con separador de miles (`$ 39.000`).
+- **Arquitectura de Navegación y UI (Mockups):**
+  - Barra inferior con 5 pestañas: **Inicio**, **Inventario**, **Ventas**, **Fiados**, **Más** (con acceso a Reportes y Gastos/Caja).
+  - Integración con el botón nativo `BackButton` de Telegram WebApp (`window.Telegram.WebApp.BackButton`) para retornar de las vistas de detalle sin agregar barras de navegación redundantes.
+  - La cabecera nativa de Telegram (con la X de cierre y título) no se dibuja en la Mini App.
+  - La pantalla *"Consulta de cierre de caja"* queda aplazada para una segunda etapa posterior al MVP.
+  - No se implementa la opción de *"Pago mixto"* por encontrarse expresamente fuera del alcance del MVP.
+
 
 

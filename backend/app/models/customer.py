@@ -33,6 +33,13 @@ class Customer(Base, TimestampMixin):
     payments = relationship("Payment", back_populates="customer", cascade="all, delete-orphan")
 
     @property
+    def pending_debt(self) -> int:
+        """Calcula el saldo pendiente si receivables y sus payments están cargados."""
+        if "receivables" in self.__dict__ and self.receivables:
+            return sum(r.pending_balance for r in self.receivables if r.status != "anulada")
+        return 0
+
+    @property
     def display_name(self) -> str:
         """Nombre formateado con C.C. si existe."""
         if self.document_id:
