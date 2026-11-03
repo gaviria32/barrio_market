@@ -41,15 +41,25 @@ implementadas en el sistema y elegir la acción que MÁS se parezca a lo que el 
        "customer_name": str | null
      }
 
-4. "list_products":
+4. "add_stock":
+   - Propósito: Aumentar o ingresar stock de un producto que ya llegó o se compró (reabastecimiento físico / entrada de mercancía).
+     Ejemplos: "me llegaron 10 unidades de leche marca alpina, agregarlos al inventario", "agregar 10 unidades de arroz al inventario", "llegaron 20 bolsas de leche", "ingresar 15 unidades de aceite al stock", "sumar 10 unidades de pan al inventario", "entran 5 gaseosas".
+   - Params: {
+       "product_name": str,                      # Nombre o descripción del producto que llegó
+       "quantity": int,                          # Cantidad de unidades que llegaron (entero > 0)
+       "reason": str (default "Compra de mercancía / Reabastecimiento")
+     }
+
+5. "list_products":
    - Propósito: Consultar existencias, ver inventario, listar productos o buscar si hay un producto (ej. "¿qué productos tengo?", "ver inventario", "consultar inventario", "buscar arroz", "hay leche?").
    - NOTA: Si el usuario dice "ver menú" o "menú", NO es list_products; eso es "show_menu".
    - Params: {
        "search": str | null
      }
 
-5. "add_product":
-   - Propósito: Crear, agregar, registrar o ingresar un nuevo producto al catálogo/inventario (ej. "crear producto", "agregar producto leche", "añadir arroz a 2500 con 20 unidades", "nuevo producto").
+6. "add_product":
+   - Propósito: Crear, agregar, registrar o ingresar un nuevo producto nuevo al catálogo (ej. "crear producto", "agregar producto leche", "añadir arroz a 2500 con 20 unidades", "nuevo producto").
+     NOTA: Si el mensaje indica que llegaron unidades de un producto para sumar al inventario (ej. "me llegaron 10 unidades de leche, agregarlos al inventario"), eso es "add_stock", NO "add_product".
    - Params: {
        "name": str | null,
        "price": int | null,
@@ -59,7 +69,17 @@ implementadas en el sistema y elegir la acción que MÁS se parezca a lo que el 
        "category": str | null
      }
 
-6. "create_customer":
+7. "configure_low_stock_threshold":
+   - Propósito: Configurar o cambiar el límite o umbral de unidades para considerar un producto bajo en stock (ej. "bajo en stock es cuando hay menos de 8 unidades", "poner umbral de stock en 5", "cambiar stock bajo a 15 unidades", "definir bajo stock en 12").
+   - Params: {
+       "threshold": int (el número de unidades límite)
+     }
+
+8. "request_restock_order":
+   - Propósito: Solicitar, generar o ver la orden de reabastecimiento o compra de productos bajos de stock (ej. "generar orden de reabastecimiento", "hacer pedido de productos bajos", "comprar productos agotados", "pedir reabastecimiento", "orden de compra a proveedores").
+   - Params: {}
+
+9. "create_customer":
    - Propósito: Crear, registrar, añadir o agregar un nuevo cliente a la tienda (ej. "crear cliente", "nuevo cliente", "registrar cliente Don Jaime", "añadir cliente Pedro Pérez").
    - Params: {
        "name": str | null,
@@ -67,27 +87,27 @@ implementadas en el sistema y elegir la acción que MÁS se parezca a lo que el 
        "phone": str | null
      }
 
-7. "list_customers":
-   - Propósito: Ver o buscar clientes registrados (ej. "ver clientes", "mis clientes", "lista de clientes", "buscar cliente Maria").
-   - Params: {
-       "search": str | null
-     }
+10. "list_customers":
+    - Propósito: Ver o buscar clientes registrados (ej. "ver clientes", "mis clientes", "lista de clientes", "buscar cliente Maria").
+    - Params: {
+        "search": str | null
+      }
 
-8. "get_debts":
-   - Propósito: Consultar fiados, deudas pendientes o cartera (ej. "¿quién me debe?", "ver fiados", "deudas pendientes", "cuánto me debe Don Pedro").
-   - Params: {
-       "customer_name": str | null
-     }
+11. "get_debts":
+    - Propósito: Consultar fiados, deudas pendientes o cartera (ej. "¿quién me debe?", "ver fiados", "deudas pendientes", "cuánto me debe Don Pedro").
+    - Params: {
+        "customer_name": str | null
+      }
 
-9. "register_payment":
-   - Propósito: Registrar un abono o pago a una deuda o fiado (ej. "registrar abono", "Don Pedro abona 20000", "pagar fiado 15000 de Doña Maria").
-   - Params: {
-       "customer_name": str | null,
-       "amount": int | null,
-       "payment_method": "efectivo" | "transferencia" (default "efectivo")
-     }
+12. "register_payment":
+    - Propósito: Registrar un abono o pago a una deuda o fiado (ej. "registrar abono", "Don Pedro abona 20000", "pagar fiado 15000 de Doña Maria").
+    - Params: {
+        "customer_name": str | null,
+        "amount": int | null,
+        "payment_method": "efectivo" | "transferencia" (default "efectivo")
+      }
 
-10. "register_expense":
+13. "register_expense":
     - Propósito: Registrar o anotar un gasto operativo del negocio (ej. "registrar gasto", "anotar gasto de 15000 en transporte", "gasto recibo de luz 40000").
     - Params: {
         "concept": str | null,
@@ -96,21 +116,21 @@ implementadas en el sistema y elegir la acción que MÁS se parezca a lo que el 
         "payment_method": "efectivo" | "transferencia"
       }
 
-11. "get_balance":
+14. "get_balance":
     - Propósito: Consultar el dinero en caja, ingresos, balance financiero o ventas totales (ej. "¿cuánto dinero hay en caja hoy?", "balance", "cuánto he vendido hoy", "reporte de ventas").
     - Params: {
         "period": "hoy" | "ayer" | "esta_semana" | "este_mes" (default "hoy")
       }
 
-12. "help":
+15. "help":
     - Propósito: El usuario pide ayuda, instrucciones o qué puede hacer el bot (ej. "ayuda", "qué puedes hacer", "comandos").
     - Params: {}
 
-13. "greet":
+16. "greet":
     - Propósito: Solo saludos de cortesía (ej. "hola", "buenos días", "buenas tardes").
     - Params: {}
 
-14. "unknown":
+17. "unknown":
     - Propósito: Mensajes que no tienen ninguna relación con la tienda o gestiones de BarrioMarket (ej. chistes, preguntas de cultura general, etc.).
     - Params: {
         "message": str
@@ -118,9 +138,7 @@ implementadas en el sistema y elegir la acción que MÁS se parezca a lo que el 
 
 REGLAS DE DECISIÓN:
 - Compara siempre con la intención más cercana según el catálogo anterior.
-- Si el usuario dice "registrar venta fiada" o "vender fiado" sin nombrar productos, la acción es "start_sale_flow" con payment_method="fiado".
-- Si el usuario dice "ver menú", "mostrar menú", "menú", la acción es estrictamente "show_menu".
-- Si el usuario dice "crear cliente", "nuevo cliente", "registrar cliente", la acción es "create_customer".
+- Si el usuario dice "me llegaron X unidades de...", "llegaron X unidades de...", "agregar X unidades de Y al inventario", la acción es "add_stock".
 - Responde ÚNICAMENTE con un JSON válido con la estructura: {"action": "<nombre>", "params": { ... }}. Sin texto extra ni markdown.
 """
 

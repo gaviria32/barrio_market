@@ -3,6 +3,10 @@
 Este módulo recibe los mensajes de texto enviados por el usuario,
 los analiza con Groq LLM mediante ``parse_intent`` y ejecuta o redirige a
 la funcionalidad correspondiente del sistema:
+- Saludo matutino automático y alerta de stock bajo
+- Configurar umbral de stock bajo
+- Generación, edición y confirmación/cancelación de órdenes de reabastecimiento
+- Aumentar stock de productos recibidos (add_stock) con desambiguación si hay varias opciones
 - Ver menú principal (show_menu)
 - Iniciar flujo de venta interactivo / fiado (start_sale_flow)
 - Registrar venta directa (register_sale) resolviendo ambigüedades con botones si hay múltiples coincidencias
@@ -17,11 +21,14 @@ la funcionalidad correspondiente del sistema:
 - Ayuda y orientación
 """
 
+from datetime import datetime
 import logging
+import pytz
 from aiogram import F, Router, types
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.keyboards.credit import get_customer_menu_keyboard
@@ -31,7 +38,9 @@ from app.bot.keyboards.menu import get_main_menu_keyboard
 from app.bot.states.credit import CustomerCreateState
 from app.bot.states.expenses import ExpenseCreateState
 from app.bot.states.inventory import ProductCreateState
+from app.bot.states.restock import RestockOrderState
 from app.bot.states.sales import SaleCartState
+from app.models.product import Product
 from app.models.store import Store
 from app.models.user import User
 from app.services import (
@@ -40,6 +49,7 @@ from app.services import (
     expense_service,
     product_service,
     report_service,
+    restock_service,
     sales_service,
 )
 from app.utils.currency import format_cop
@@ -49,10 +59,284 @@ logger = logging.getLogger(__name__)
 
 nlp_router = Router(name="nlp")
 
+BOGOTA_TZ = pytz.timezone("America/Bogota")
+
+
+# =====================================================================
+# Helper para obtener productos con stock bajo según el umbral de la tienda
+# =====================================================================
+
+async def get_low_stock_products_by_threshold(session: AsyncSession, store_id: int, threshold: int) -> list[Product]:
+    """Obtiene los productos activos cuyo current_stock es menor estricto al umbral."""
+    stmt = (
+        select(Product)
+        .where(
+            Product.store_id == store_id,
+            Product.is_active == True,
+            Product.current_stock < threshold,
+        )
+        .order_by(Product.current_stock.asc(), Product.name.asc())
+    )
+    res = await session.execute(stmt)
+    return list(res.scalars().all())
+
+
+def render_restock_order_message(order: restock_service.RestockOrder) -> tuple[str, InlineKeyboardMarkup]:
+    """Genera el texto formateado y el teclado interactivo para revisar/modificar la orden."""
+    lines = [
+        "📦 **Orden de Reabastecimiento a Proveedores**\n━━━━━━━━━━━━━━━━━━━━"
+    ]
+    total_cost = 0
+
+    if not order.items:
+        lines.append("*(La orden está vacía. No hay productos pendientes por pedir)*")
+    else:
+        for idx, it in enumerate(order.items, 1):
+            subtotal = it.order_quantity * it.unit_cost
+            total_cost += subtotal
+            cost_str = f" · Est. {format_cop(subtotal)}" if subtotal > 0 else ""
+            lines.append(
+                f"{idx}. **{it.name}** ({it.presentation})\n"
+                f"   • Stock actual: `{it.current_stock}` uds | Pedir: `{it.order_quantity}` uds{cost_str}"
+            )
+
+    lines.append("━━━━━━━━━━━━━━━━━━━━")
+    if total_cost > 0:
+        lines.append(f"**Costo estimado total:** `{format_cop(total_cost)}`")
+
+    lines.append("\n¿Desea modificar las cantidades, confirmar el envío o cancelarla?")
+
+    buttons = []
+    if order.items:
+        for it in order.items:
+            buttons.append([
+                InlineKeyboardButton(
+                    text=f"✏️ Cambiar cant. {it.name[:18]}",
+                    callback_data=f"restock:edit:{it.product_id}"
+                )
+            ])
+
+    action_buttons = []
+    if order.items:
+        action_buttons.append(
+            InlineKeyboardButton(text="✅ Confirmar orden", callback_data="restock:confirm")
+        )
+    action_buttons.append(
+        InlineKeyboardButton(text="❌ Cancelar orden", callback_data="restock:cancel")
+    )
+    buttons.append(action_buttons)
+
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+# =====================================================================
+# Callbacks para la gestión de la orden de reabastecimiento
+# =====================================================================
+
+@nlp_router.callback_query(F.data == "restock:generate")
+async def handle_generate_restock_callback(
+    callback: CallbackQuery,
+    session: AsyncSession,
+    current_store: Store | None,
+) -> None:
+    """Genera la orden de compra a partir de los productos con bajo stock."""
+    await callback.answer()
+    if not callback.message or not current_store:
+        return
+
+    threshold = restock_service.get_low_stock_threshold(current_store.id)
+    low_prods = await get_low_stock_products_by_threshold(session, current_store.id, threshold)
+
+    if not low_prods:
+        await callback.message.answer(
+            f"🎉 ¡Excelente! No tienes productos por debajo de `{threshold}` unidades actualmente."
+        )
+        return
+
+    items = []
+    for p in low_prods:
+        suggested_qty = max(10, (threshold - p.current_stock) + 5)
+        items.append(
+            restock_service.RestockItem(
+                product_id=p.id,
+                name=p.name,
+                presentation=p.presentation,
+                current_stock=p.current_stock,
+                order_quantity=suggested_qty,
+                unit_cost=p.cost or 0,
+            )
+        )
+
+    order = restock_service.create_or_update_restock_order(current_store.id, items)
+    text, keyboard = render_restock_order_message(order)
+    await callback.message.answer(text, reply_markup=keyboard, parse_mode="Markdown")
+
+
+@nlp_router.callback_query(F.data.startswith("restock:edit:"))
+async def handle_restock_edit_item(
+    callback: CallbackQuery,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Solicita la nueva cantidad para un ítem de la orden de reabastecimiento."""
+    await callback.answer()
+    if not callback.message or not current_store:
+        return
+
+    product_id = int(callback.data.split(":")[2])
+    order = restock_service.get_active_restock_order(current_store.id)
+    if not order:
+        await callback.message.answer("No hay ninguna orden de reabastecimiento activa.")
+        return
+
+    target_item = next((it for it in order.items if it.product_id == product_id), None)
+    if not target_item:
+        await callback.message.answer("El producto no se encuentra en la orden.")
+        return
+
+    await state.update_data(restock_editing_pid=product_id, restock_editing_name=target_item.name)
+    await state.set_state(RestockOrderState.waiting_edit_item_qty)
+
+    await callback.message.answer(
+        f"✏️ Ingrese la **nueva cantidad de unidades a pedir** para **{target_item.name}**\n"
+        f"*(Cantidad actual en la orden: {target_item.order_quantity}. Ingrese 0 para quitarlo de la orden)*:",
+        parse_mode="Markdown"
+    )
+
+
+@nlp_router.message(RestockOrderState.waiting_edit_item_qty, F.text, ~F.text.startswith("/"))
+async def handle_restock_new_qty_input(
+    message: types.Message,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Aplica la nueva cantidad del producto en la orden y vuelve a mostrar el resumen."""
+    if not current_store or not message.text:
+        return
+
+    raw = message.text.strip().replace(" ", "")
+    if not raw.isdigit():
+        await message.answer("Por favor ingrese un número entero mayor o igual a 0:")
+        return
+
+    new_qty = int(raw)
+    data = await state.get_data()
+    product_id = data.get("restock_editing_pid")
+
+    order = restock_service.update_restock_item_qty(current_store.id, product_id, new_qty)
+    await state.clear()
+
+    if not order:
+        await message.answer("La orden ya no está activa.")
+        return
+
+    text, keyboard = render_restock_order_message(order)
+    await message.answer(f"✅ Cantidad actualizada.\n\n{text}", reply_markup=keyboard, parse_mode="Markdown")
+
+
+@nlp_router.callback_query(F.data == "restock:confirm")
+async def handle_restock_confirm(
+    callback: CallbackQuery,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Simula el envío de la orden de compra al proveedor y finaliza."""
+    await callback.answer("Orden enviada")
+    if not callback.message or not current_store:
+        return
+
+    order = restock_service.get_active_restock_order(current_store.id)
+    if not order or not order.items:
+        await callback.message.answer("No hay productos en la orden de reabastecimiento.")
+        return
+
+    order_summary_items = [f"• {it.name} ({it.presentation}): {it.order_quantity} uds" for it in order.items]
+    items_count = len(order.items)
+    total_units = sum(it.order_quantity for it in order.items)
+
+    restock_service.clear_restock_order(current_store.id)
+    await state.clear()
+
+    await callback.message.answer(
+        f"🚚 **¡Orden de Reabastecimiento Enviada con Éxito al Proveedor!** 🎉\n━━━━━━━━━━━━━━━━━━━━\n"
+        f"• **Tienda:** {current_store.name}\n"
+        f"• **Productos pedidos ({items_count}):**\n" + "\n".join(order_summary_items) + "\n"
+        f"• **Total de unidades solicitadas:** `{total_units}`\n"
+        f"• **Estado:** En proceso de despacho por proveedor\n━━━━━━━━━━━━━━━━━━━━\n"
+        "Te notificaremos cuando los productos hayan llegado a la tienda.",
+        parse_mode="Markdown"
+    )
+
+
+@nlp_router.callback_query(F.data == "restock:cancel")
+async def handle_restock_cancel(
+    callback: CallbackQuery,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Cancela y descarta la orden de reabastecimiento."""
+    await callback.answer("Orden cancelada")
+    if not current_store or not callback.message:
+        return
+
+    restock_service.clear_restock_order(current_store.id)
+    await state.clear()
+    await callback.message.answer("❌ La orden de reabastecimiento ha sido cancelada y descartada.")
+
 
 # =====================================================================
 # Callbacks para resolución de ambigüedad y creación desde NLP
 # =====================================================================
+
+@nlp_router.callback_query(F.data.startswith("nlp_sel_stock:"))
+async def handle_nlp_add_stock_selected(
+    callback: CallbackQuery,
+    session: AsyncSession,
+    current_user: User | None,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Procesa el ingreso de stock tras resolver ambigüedad con botones."""
+    await callback.answer()
+    if not callback.message or not current_store or not current_user:
+        return
+
+    product_id = int(callback.data.split(":")[1])
+    data = await state.get_data()
+    quantity = int(data.get("nlp_stock_quantity", 1))
+    reason = data.get("nlp_stock_reason", "Reabastecimiento")
+
+    product = await product_service.get_product_by_id(session, current_store.id, product_id)
+    if not product or not product.is_active:
+        await callback.message.answer("El producto seleccionado ya no está disponible.")
+        await state.clear()
+        return
+
+    try:
+        updated_prod, _ = await product_service.register_inventory_movement(
+            session=session,
+            store_id=current_store.id,
+            user_id=current_user.id,
+            product_id=product.id,
+            movement_type="entrada",
+            quantity=quantity,
+            reason=reason,
+        )
+        await state.clear()
+
+        await callback.message.answer(
+            f"📥 **¡Inventario actualizado con éxito!** 📦\n\n"
+            f"• Producto: **{updated_prod.name}** ({updated_prod.presentation})\n"
+            f"• Unidades ingresadas: `+{quantity}`\n"
+            f"• Stock total actual: `{updated_prod.current_stock}` unidades\n"
+            f"• Motivo: {reason}",
+            parse_mode="Markdown"
+        )
+    except Exception as exc:
+        logger.error("Error al registrar entrada de stock tras selección: %s", exc, exc_info=True)
+        await callback.message.answer(f"⚠️ Error al ingresar el stock: {exc}")
+        await state.clear()
+
 
 @nlp_router.callback_query(F.data.startswith("nlp_sel_prod:"))
 async def handle_nlp_product_selected(
@@ -62,7 +346,7 @@ async def handle_nlp_product_selected(
     current_store: Store | None,
     state: FSMContext,
 ) -> None:
-    """Procesa la selección de producto cuando hubo ambigüedad (múltiples opciones)."""
+    """Procesa la selección de producto cuando hubo ambigüedad en venta (múltiples opciones)."""
     await callback.answer()
     if not callback.message or not current_store or not current_user:
         return
@@ -79,7 +363,6 @@ async def handle_nlp_product_selected(
         await state.clear()
         return
 
-    # Si es fiado, asociar o crear cliente
     customer_id = None
     if payment_method == "fiado":
         if not customer_name:
@@ -146,7 +429,7 @@ async def handle_nlp_add_product_prompt(
     callback: CallbackQuery,
     state: FSMContext,
 ) -> None:
-    """Inicia el flujo de creación de producto con el nombre prellenado desde el intento de venta."""
+    """Inicia el flujo de creación de producto con el nombre prellenado desde el intento de venta o ingreso."""
     await callback.answer()
     if not callback.message:
         return
@@ -201,22 +484,62 @@ async def handle_nlp_message(
         )
         return
 
+    # -----------------------------------------------------------------
+    # Saludo Matutino Automático y Alerta de Stock Bajo (Primer mensaje)
+    # -----------------------------------------------------------------
+    now_bogota = datetime.now(BOGOTA_TZ)
+    today_str = now_bogota.strftime("%Y-%m-%d")
+
+    if restock_service.should_send_morning_greeting(current_store.id, today_str):
+        restock_service.mark_morning_greeting_sent(current_store.id, today_str)
+        threshold = restock_service.get_low_stock_threshold(current_store.id)
+        low_prods = await get_low_stock_products_by_threshold(session, current_store.id, threshold)
+
+        if low_prods:
+            prod_lines = []
+            for p in low_prods[:10]:
+                status_emoji = "🔴 Agotado" if p.current_stock == 0 else f"🟡 {p.current_stock} uds"
+                prod_lines.append(f"• **{p.name}** ({p.presentation}): {status_emoji}")
+
+            restock_btn = [
+                [
+                    InlineKeyboardButton(
+                        text="🛒 Generar orden de reabastecimiento",
+                        callback_data="restock:generate"
+                    )
+                ]
+            ]
+            await message.answer(
+                f"☀️ **¡Buenos días!** Espero que tengas una excelente jornada en **{current_store.name}**.\n\n"
+                f"⚠️ **Atención:** Tienes **{len(low_prods)} producto(s)** bajos de stock (menos de `{threshold}` unidades):\n"
+                + "\n".join(prod_lines) + "\n\n"
+                "¿Deseas generar la orden de compra a tus proveedores ahora?",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=restock_btn),
+                parse_mode="Markdown"
+            )
+        else:
+            await message.answer(
+                f"☀️ **¡Buenos días!** Espero que tengas un excelente y productivo día en **{current_store.name}**. 👋\n"
+                f"*(Tu inventario se encuentra al día, no hay productos con stock menor a {threshold} unidades)*",
+                parse_mode="Markdown"
+            )
+
     text = message.text.strip()
 
-    # Detección rápida de saludos básicos
+    # Detección rápida de saludos básicos explícitos
     lower_text = text.lower()
     greetings = ["hola", "buenas", "buenos dias", "buenas tardes", "buenas noches", "hey", "saludos"]
     if any(lower_text == g or lower_text.startswith(g + " ") for g in greetings):
         await message.answer(
             f"¡Hola! Soy el asistente virtual de **{current_store.name}** 🏪\n\n"
             "Puedo ayudarte a gestionar tu tienda con lenguaje natural. Puedes decirme por ejemplo:\n"
+            "• *\"Me llegaron 10 unidades de leche, agregarlos al inventario\"*\n"
             "• *\"Ver menú\"* para abrir las opciones principales\n"
+            "• *\"Bajo en stock es cuando hay menos de 8 unidades\"*\n"
+            "• *\"Generar orden de reabastecimiento\"*\n"
             "• *\"Registrar venta fiada\"* o *\"Vender 2 leches en efectivo\"*\n"
             "• *\"Crear cliente Don Jaime\"*\n"
-            "• *\"Crear producto Leche Entera a 3500 con 20 unidades\"*\n"
-            "• *\"Registrar gasto de 15.000 en transporte\"*\n"
-            "• *\"¿Cuánto dinero hay en caja hoy?\"*\n"
-            "• *\"Ver fiados pendientes\"*",
+            "• *\"¿Cuánto dinero hay en caja hoy?\"*",
             parse_mode="Markdown",
         )
         return
@@ -228,9 +551,162 @@ async def handle_nlp_message(
 
     try:
         # -------------------------------------------------------------
-        # 1. Mostrar Menú Principal (show_menu)
+        # 1. Ingresar stock / mercancía recibida (add_stock)
         # -------------------------------------------------------------
-        if action == "show_menu":
+        if action == "add_stock":
+            product_name = (params.get("product_name") or "").strip()
+            qty_val = params.get("quantity")
+            quantity = int(qty_val) if qty_val is not None and str(qty_val).isdigit() else 1
+            reason = (params.get("reason") or "Compra de mercancía / Reabastecimiento").strip()
+
+            if not product_name:
+                await message.answer("¿De qué producto llegaron unidades? Por favor indícame el nombre y la cantidad.")
+                return
+
+            if quantity <= 0:
+                quantity = 1
+
+            products = await product_service.search_products(session, current_store.id, query_text=product_name)
+
+            # Caso A: El producto no existe en el catálogo -> Preguntar si desea crearlo
+            if not products:
+                buttons = [
+                    [
+                        InlineKeyboardButton(
+                            text="✅ Sí, crear producto",
+                            callback_data=f"nlp_add_prod:{product_name[:30]}"
+                        ),
+                        InlineKeyboardButton(
+                            text="❌ No",
+                            callback_data="nlp_cancel_add"
+                        )
+                    ]
+                ]
+                keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
+                await message.answer(
+                    f"❓ El producto **'{product_name}'** aún no está registrado en el catálogo de tu tienda.\n\n"
+                    "¿Deseas crearlo ahora mismo para ingresar las existencias?",
+                    reply_markup=keyboard,
+                    parse_mode="Markdown"
+                )
+                return
+
+            # Caso B: Ambigüedad (múltiples productos que coinciden)
+            exact_matches = [p for p in products if p.name.strip().lower() == product_name.strip().lower()]
+            if len(products) > 1 and len(exact_matches) != 1:
+                await state.clear()
+                await state.update_data(
+                    nlp_stock_quantity=quantity,
+                    nlp_stock_reason=reason,
+                )
+
+                buttons = []
+                for p in products[:8]:
+                    btn_text = f"📦 {p.name} ({p.presentation}) · Stock actual: {p.current_stock}"
+                    if len(btn_text) > 42:
+                        btn_text = btn_text[:39] + "..."
+                    buttons.append([
+                        InlineKeyboardButton(
+                            text=btn_text,
+                            callback_data=f"nlp_sel_stock:{p.id}"
+                        )
+                    ])
+                buttons.append([
+                    InlineKeyboardButton(text="❌ Cancelar", callback_data="nlp_cancel_add")
+                ])
+                keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
+
+                await message.answer(
+                    f"🤔 Encontré **{len(products)} productos** relacionados con **'{product_name}'**.\n\n"
+                    f"¿A cuál de ellos deseas sumarle las **{quantity} unidades** recibidas?",
+                    reply_markup=keyboard,
+                    parse_mode="Markdown"
+                )
+                return
+
+            # Caso C: Coincidencia única o exacta
+            product = exact_matches[0] if len(exact_matches) == 1 else products[0]
+
+            updated_prod, _ = await product_service.register_inventory_movement(
+                session=session,
+                store_id=current_store.id,
+                user_id=current_user.id,
+                product_id=product.id,
+                movement_type="entrada",
+                quantity=quantity,
+                reason=reason,
+            )
+
+            await message.answer(
+                f"📥 **¡Inventario actualizado con éxito!** 📦\n\n"
+                f"• Producto: **{updated_prod.name}** ({updated_prod.presentation})\n"
+                f"• Unidades ingresadas: `+{quantity}`\n"
+                f"• Stock total actual: `{updated_prod.current_stock}` unidades\n"
+                f"• Motivo: {reason}",
+                parse_mode="Markdown"
+            )
+            return
+
+        # -------------------------------------------------------------
+        # 2. Configurar umbral de stock bajo
+        # -------------------------------------------------------------
+        elif action == "configure_low_stock_threshold":
+            threshold_val = params.get("threshold")
+            if threshold_val is not None and str(threshold_val).isdigit():
+                new_threshold = int(threshold_val)
+                set_val = restock_service.set_low_stock_threshold(current_store.id, new_threshold)
+                await message.answer(
+                    f"⚙️ **Umbral de stock actualizado**\n\n"
+                    f"A partir de ahora, un producto se considerará **bajo en stock** cuando tenga **menos de {set_val} unidades**.\n\n"
+                    "Puedes pedirme *\"Generar orden de reabastecimiento\"* en cualquier momento para revisar los productos que cumplan esta condición.",
+                    parse_mode="Markdown"
+                )
+                return
+            else:
+                await message.answer(
+                    "Por favor especifica un número entero válido para el umbral.\n"
+                    "Ejemplo: *\"Bajo en stock es cuando hay menos de 8 unidades\"*."
+                )
+                return
+
+        # -------------------------------------------------------------
+        # 3. Generar o solicitar orden de reabastecimiento
+        # -------------------------------------------------------------
+        elif action == "request_restock_order":
+            threshold = restock_service.get_low_stock_threshold(current_store.id)
+            low_prods = await get_low_stock_products_by_threshold(session, current_store.id, threshold)
+
+            if not low_prods:
+                await message.answer(
+                    f"🎉 ¡Todo en orden! Actualmente no tienes productos con menos de `{threshold}` unidades en inventario.\n\n"
+                    "Si deseas cambiar el umbral de alerta, di por ejemplo: *\"Bajo en stock es cuando hay menos de 15 unidades\"*.",
+                    parse_mode="Markdown"
+                )
+                return
+
+            items = []
+            for p in low_prods:
+                suggested_qty = max(10, (threshold - p.current_stock) + 5)
+                items.append(
+                    restock_service.RestockItem(
+                        product_id=p.id,
+                        name=p.name,
+                        presentation=p.presentation,
+                        current_stock=p.current_stock,
+                        order_quantity=suggested_qty,
+                        unit_cost=p.cost or 0,
+                    )
+                )
+
+            order = restock_service.create_or_update_restock_order(current_store.id, items)
+            order_text, keyboard = render_restock_order_message(order)
+            await message.answer(order_text, reply_markup=keyboard, parse_mode="Markdown")
+            return
+
+        # -------------------------------------------------------------
+        # 4. Mostrar Menú Principal (show_menu)
+        # -------------------------------------------------------------
+        elif action == "show_menu":
             await state.clear()
             await message.answer(
                 f"📋 **Menú Principal - {current_store.name}**\n\n"
@@ -241,7 +717,7 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 2. Iniciar Flujo de Venta (start_sale_flow)
+        # 5. Iniciar Flujo de Venta (start_sale_flow)
         # -------------------------------------------------------------
         elif action == "start_sale_flow":
             await state.clear()
@@ -263,7 +739,7 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 3. Registrar venta directa con productos (register_sale)
+        # 6. Registrar venta directa con productos (register_sale)
         # -------------------------------------------------------------
         elif action == "register_sale":
             product_name = (params.get("product_name") or "").strip()
@@ -313,11 +789,8 @@ async def handle_nlp_message(
                 return
 
             # Caso B: Hay MÚLTIPLES coincidencias (ambigüedad de marca o presentación)
-            # Ejemplo: "arroz" -> [Arroz Diana 1kg, Arroz Roa 500g]
-            # Si hay más de un producto y ninguno es una coincidencia exacta insensible a mayúsculas
             exact_matches = [p for p in products if p.name.strip().lower() == product_name.strip().lower()]
             if len(products) > 1 and len(exact_matches) != 1:
-                # Guardar en FSM temporalmente los parámetros de la venta para ejecutarlos al seleccionar
                 await state.clear()
                 await state.update_data(
                     nlp_quantity=quantity,
@@ -354,7 +827,6 @@ async def handle_nlp_message(
             # Caso C: Coincidencia única o exacta
             product = exact_matches[0] if len(exact_matches) == 1 else products[0]
 
-            # Si es fiado, asociar o crear cliente si se indicó
             customer_id = None
             if payment_method == "fiado":
                 if not customer_name:
@@ -407,7 +879,7 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 4. Crear Cliente (create_customer)
+        # 7. Crear Cliente (create_customer)
         # -------------------------------------------------------------
         elif action == "create_customer":
             name = (params.get("name") or "").strip()
@@ -451,7 +923,7 @@ async def handle_nlp_message(
                 return
 
         # -------------------------------------------------------------
-        # 5. Listar / Buscar Clientes (list_customers)
+        # 8. Listar / Buscar Clientes (list_customers)
         # -------------------------------------------------------------
         elif action == "list_customers":
             search_query = params.get("search")
@@ -478,7 +950,7 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 6. Consultar inventario / productos (list_products)
+        # 9. Consultar inventario / productos (list_products)
         # -------------------------------------------------------------
         elif action == "list_products":
             search_query = params.get("search")
@@ -513,7 +985,7 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 7. Crear / Añadir producto al inventario (add_product)
+        # 10. Crear / Añadir producto al catálogo (add_product)
         # -------------------------------------------------------------
         elif action == "add_product":
             name = (params.get("name") or "").strip()
@@ -577,7 +1049,7 @@ async def handle_nlp_message(
                 return
 
         # -------------------------------------------------------------
-        # 8. Consultar balance / dinero en caja (get_balance)
+        # 11. Consultar balance / dinero en caja (get_balance)
         # -------------------------------------------------------------
         elif action == "get_balance":
             period_code = (params.get("period") or "hoy").lower()
@@ -601,7 +1073,7 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 9. Registrar gasto (register_expense)
+        # 12. Registrar gasto (register_expense)
         # -------------------------------------------------------------
         elif action == "register_expense":
             concept = (params.get("concept") or "").strip()
@@ -658,7 +1130,7 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 10. Consultar fiados / deudas (get_debts)
+        # 13. Consultar fiados / deudas (get_debts)
         # -------------------------------------------------------------
         elif action == "get_debts":
             customer_name = (params.get("customer_name") or "").strip()
@@ -699,7 +1171,7 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 11. Registrar abono a deuda (register_payment)
+        # 14. Registrar abono a deuda (register_payment)
         # -------------------------------------------------------------
         elif action == "register_payment":
             customer_name = (params.get("customer_name") or "").strip()
@@ -752,12 +1224,18 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 12. Ayuda (help)
+        # 15. Ayuda (help)
         # -------------------------------------------------------------
         elif action == "help":
             await message.answer(
                 "🤖 **Asistente de BarrioMarket**\n\n"
                 "Comprendo y ejecuto las siguientes acciones de tu negocio:\n\n"
+                "📦 **Inventario y Reabastecimiento:**\n"
+                "• *\"Me llegaron 10 unidades de leche marca alpina, agregarlos al inventario\"*\n"
+                "• *\"Bajo en stock es cuando hay menos de 8 unidades\"*\n"
+                "• *\"Generar orden de reabastecimiento\"*\n"
+                "• *\"Crear producto Arroz Diana a 2500 con 20 unidades\"*\n"
+                "• *\"Consultar inventario\"* o *\"Buscar aceite\"*\n\n"
                 "📋 **Navegación:**\n"
                 "• *\"Ver menú\"* o *\"Menú principal\"*\n\n"
                 "🛒 **Ventas:**\n"
@@ -767,9 +1245,6 @@ async def handle_nlp_message(
                 "👥 **Clientes:**\n"
                 "• *\"Crear cliente Don Pedro\"*\n"
                 "• *\"Ver clientes\"*\n\n"
-                "📦 **Inventario:**\n"
-                "• *\"Crear producto Arroz Diana a 2500 con 20 unidades\"*\n"
-                "• *\"Consultar inventario\"* o *\"Buscar aceite\"*\n\n"
                 "💵 **Caja y Gastos:**\n"
                 "• *\"¿Cuánto dinero hay en caja hoy?\"*\n"
                 "• *\"Registrar gasto de 20.000 en arriendo\"*\n\n"
@@ -788,7 +1263,10 @@ async def handle_nlp_message(
             await message.answer(
                 "🤖 Disculpa, no comprendí bien esa solicitud o está fuera de las funciones de la tienda.\n\n"
                 "Prueba con opciones como:\n"
+                "• *\"Me llegaron 10 bolsas de leche, agregarlas al inventario\"*\n"
                 "• *\"Ver menú\"*\n"
+                "• *\"Generar orden de reabastecimiento\"*\n"
+                "• *\"Bajo en stock es cuando hay menos de 5 unidades\"*\n"
                 "• *\"Registrar venta fiada\"*\n"
                 "• *\"Crear cliente Don Jaime\"*\n"
                 "• *\"Crear producto Leche a 3500 con 10 unidades\"*\n"
