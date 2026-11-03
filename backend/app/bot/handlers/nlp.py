@@ -1,10 +1,20 @@
 """Controlador de lenguaje natural para el asistente de BarrioMarket.
 
 Este módulo recibe los mensajes de texto enviados por el usuario,
-los analiza con Groq LLM mediante ``parse_intent`` y ejecuta
-la operación correspondiente en la base de datos de manera segura y transaccional.
-Incluye creación guiada de productos y sugerencia de añadir al catálogo cuando un producto
-no existe al intentar venderlo.
+los analiza con Groq LLM mediante ``parse_intent`` y ejecuta o redirige a
+la funcionalidad correspondiente del sistema:
+- Ver menú principal (show_menu)
+- Iniciar flujo de venta interactivo / fiado (start_sale_flow)
+- Registrar venta directa (register_sale) con sugerencia si el producto no existe
+- Crear clientes directo o guiado (create_customer)
+- Consultar clientes (list_customers)
+- Crear productos directo o guiado (add_product)
+- Consultar inventario (list_products)
+- Consultar fiados / deudas (get_debts)
+- Registrar abonos (register_payment)
+- Registrar gastos directo o guiado (register_expense)
+- Balance de caja y reportes (get_balance)
+- Ayuda y orientación
 """
 
 import logging
@@ -14,8 +24,14 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.bot.keyboards.credit import get_customer_menu_keyboard
+from app.bot.keyboards.expenses import get_expense_categories_keyboard
 from app.bot.keyboards.inventory import get_categories_keyboard
+from app.bot.keyboards.menu import get_main_menu_keyboard
+from app.bot.states.credit import CustomerCreateState
+from app.bot.states.expenses import ExpenseCreateState
 from app.bot.states.inventory import ProductCreateState
+from app.bot.states.sales import SaleCartState
 from app.models.store import Store
 from app.models.user import User
 from app.services import (
@@ -67,7 +83,7 @@ async def handle_nlp_cancel_add(
     state: FSMContext,
 ) -> None:
     """Cancela la creación del producto."""
-    await callback.answer("Creación cancelada")
+    await callback.answer("Operación descartada")
     await state.clear()
     if callback.message:
         await callback.message.answer("Entendido. No se añadió ningún producto.")
@@ -100,42 +116,83 @@ async def handle_nlp_message(
 
     text = message.text.strip()
 
-    # Detección rápida de saludos básicos sin consumir API
+    # Detección rápida de saludos básicos
     lower_text = text.lower()
     greetings = ["hola", "buenas", "buenos dias", "buenas tardes", "buenas noches", "hey", "saludos"]
     if any(lower_text == g or lower_text.startswith(g + " ") for g in greetings):
         await message.answer(
             f"¡Hola! Soy el asistente virtual de **{current_store.name}** 🏪\n\n"
             "Puedo ayudarte a gestionar tu tienda con lenguaje natural. Puedes decirme por ejemplo:\n"
+            "• *\"Ver menú\"* para abrir las opciones principales\n"
+            "• *\"Registrar venta fiada\"* o *\"Vender 2 leches en efectivo\"*\n"
+            "• *\"Crear cliente Don Jaime\"*\n"
             "• *\"Crear producto Leche Entera a 3500 con 20 unidades\"*\n"
-            "• *\"Vender 2 bolsas de leche en efectivo\"*\n"
-            "• *\"Fiar 3 libras de arroz a Don Pedro\"*\n"
-            "• *\"Consultar inventario\"* o *\"Buscar arroz\"*\n"
             "• *\"Registrar gasto de 15.000 en transporte\"*\n"
-            "• *\"Abonar 20.000 de Don Pedro en efectivo\"*\n"
             "• *\"¿Cuánto dinero hay en caja hoy?\"*\n"
             "• *\"Ver fiados pendientes\"*",
             parse_mode="Markdown",
         )
         return
 
-    # Interpretar con Groq
+    # Interpretar y comparar con funcionalidades mediante Groq
     intent = parse_intent(text)
     action = intent.get("action", "unknown")
     params = intent.get("params", {}) or {}
 
     try:
         # -------------------------------------------------------------
-        # 1. Registrar venta
+        # 1. Mostrar Menú Principal (show_menu)
         # -------------------------------------------------------------
-        if action == "register_sale":
+        if action == "show_menu":
+            await state.clear()
+            await message.answer(
+                f"📋 **Menú Principal - {current_store.name}**\n\n"
+                "Seleccione la opción que desea gestionar:",
+                reply_markup=get_main_menu_keyboard(),
+                parse_mode="Markdown",
+            )
+            return
+
+        # -------------------------------------------------------------
+        # 2. Iniciar Flujo de Venta (start_sale_flow)
+        # -------------------------------------------------------------
+        elif action == "start_sale_flow":
+            await state.clear()
+            payment_method = params.get("payment_method")
+            cart = []
+            await state.update_data(cart=cart)
+            if payment_method == "fiado":
+                await state.update_data(default_payment_method="fiado")
+
+            await state.set_state(SaleCartState.waiting_product_search)
+
+            intro = "📒 **Registrar Venta Fiada**" if payment_method == "fiado" else "🛒 **Registrar Venta**"
+            await message.answer(
+                f"{intro}\n\n"
+                "Escriba el **nombre del producto** que desea vender\n"
+                "(ejemplo: *arroz*, *leche*, *aceite*):",
+                parse_mode="Markdown",
+            )
+            return
+
+        # -------------------------------------------------------------
+        # 3. Registrar venta directa con productos (register_sale)
+        # -------------------------------------------------------------
+        elif action == "register_sale":
             product_name = (params.get("product_name") or "").strip()
             quantity = int(params.get("quantity") or 1)
             payment_method = (params.get("payment_method") or "efectivo").lower()
             customer_name = (params.get("customer_name") or "").strip()
 
             if not product_name:
-                await message.answer("¿Qué producto deseas vender? Por favor indícame el nombre y la cantidad.")
+                # Si no se especificó producto, derivar al flujo de venta
+                await state.clear()
+                await state.update_data(cart=[])
+                await state.set_state(SaleCartState.waiting_product_search)
+                await message.answer(
+                    "🛒 Escriba el **nombre del producto** que desea vender (ej. *arroz*, *leche*):",
+                    parse_mode="Markdown",
+                )
                 return
 
             if quantity <= 0:
@@ -144,11 +201,9 @@ async def handle_nlp_message(
             if payment_method not in ("efectivo", "transferencia", "fiado"):
                 payment_method = "efectivo"
 
-            # Buscar producto en la tienda
             products = await product_service.search_products(session, current_store.id, query_text=product_name)
-            
-            # SI EL PRODUCTO NO EXISTE EN EL INVENTARIO:
-            # Preguntar con botones interactivos si desea añadirlo
+
+            # Si el producto no existe, preguntar si desea añadirlo con botones Sí / No
             if not products:
                 buttons = [
                     [
@@ -173,7 +228,7 @@ async def handle_nlp_message(
 
             product = products[0]
 
-            # Si es fiado, asociar o crear cliente
+            # Si es fiado, asociar o crear cliente si se indicó
             customer_id = None
             if payment_method == "fiado":
                 if not customer_name:
@@ -192,7 +247,6 @@ async def handle_nlp_message(
                     customer = await customer_service.create_customer(session, current_store.id, name=customer_name)
                 customer_id = customer.id
 
-            # Ejecutar venta atómica
             items_payload = [{"product_id": product.id, "quantity": quantity}]
             sale = await sales_service.create_sale(
                 session=session,
@@ -227,7 +281,79 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 2. Consultar / Listar productos
+        # 4. Crear Cliente (create_customer)
+        # -------------------------------------------------------------
+        elif action == "create_customer":
+            name = (params.get("name") or "").strip()
+            doc = (params.get("document_id") or "").strip() or None
+            phone = (params.get("phone") or "").strip() or None
+
+            # Si no se indicó nombre, iniciar flujo interactivo
+            if not name or len(name) < 2:
+                await state.clear()
+                await state.set_state(CustomerCreateState.waiting_name)
+                await message.answer(
+                    "👤 **Nuevo Cliente**\n\n"
+                    "Por favor escriba el **nombre completo** del cliente que desea registrar:",
+                    parse_mode="Markdown",
+                )
+                return
+
+            try:
+                new_cust = await customer_service.create_customer(
+                    session=session,
+                    store_id=current_store.id,
+                    name=name,
+                    document_id=doc,
+                    phone=phone,
+                )
+                details = []
+                if new_cust.document_id:
+                    details.append(f"• Cédula: `{new_cust.document_id}`")
+                if new_cust.phone:
+                    details.append(f"• Teléfono: `{new_cust.phone}`")
+                details_text = "\n" + "\n".join(details) if details else ""
+
+                await message.answer(
+                    f"✅ **¡Cliente registrado con éxito!** 👥\n\n"
+                    f"• Nombre: **{new_cust.name}**{details_text}\n\n"
+                    "Ya puedes registrarle compras fiadas o consultar su estado de cuenta.",
+                    parse_mode="Markdown",
+                )
+                return
+            except customer_service.DuplicateCustomerError as e:
+                await message.answer(f"⚠️ {e}")
+                return
+
+        # -------------------------------------------------------------
+        # 5. Listar / Buscar Clientes (list_customers)
+        # -------------------------------------------------------------
+        elif action == "list_customers":
+            search_query = params.get("search")
+            customers = await customer_service.search_customers(
+                session, current_store.id, query_text=search_query, active_only=True, limit=15
+            )
+            if not customers:
+                if search_query:
+                    await message.answer(f"👥 No encontré clientes que coincidan con **'{search_query}'**.")
+                else:
+                    await message.answer(
+                        "👥 Aún no tienes clientes registrados.\n"
+                        "Puedes registrar uno diciendo: *\"Crear cliente Don Pedro\"*.",
+                        parse_mode="Markdown"
+                    )
+                return
+
+            header = f"👥 **Clientes encontrados ({len(customers)}):**\n" if search_query else "👥 **Clientes activos:**\n"
+            lines = [header]
+            for c in customers:
+                doc_part = f" (C.C. {c.document_id})" if c.document_id else ""
+                lines.append(f"• **{c.name}**{doc_part}")
+            await message.answer("\n".join(lines), parse_mode="Markdown")
+            return
+
+        # -------------------------------------------------------------
+        # 6. Consultar inventario / productos (list_products)
         # -------------------------------------------------------------
         elif action == "list_products":
             search_query = params.get("search")
@@ -238,7 +364,7 @@ async def handle_nlp_message(
                 if search_query:
                     await message.answer(
                         f"📦 No encontré productos que coincidan con **'{search_query}'**.\n\n"
-                        "Puedes decirme *\"Crear producto {search_query} a [precio]\"* para agregarlo.",
+                        f"Puedes decirme *\"Crear producto {search_query} a [precio]\"* para agregarlo.",
                         parse_mode="Markdown"
                     )
                 else:
@@ -262,7 +388,7 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 3. Crear / Añadir producto al inventario
+        # 7. Crear / Añadir producto al inventario (add_product)
         # -------------------------------------------------------------
         elif action == "add_product":
             name = (params.get("name") or "").strip()
@@ -274,13 +400,15 @@ async def handle_nlp_message(
             presentation = (params.get("presentation") or "Unidad").strip()
 
             if not name:
+                await state.clear()
+                await state.set_state(ProductCreateState.waiting_name)
                 await message.answer(
-                    "Para crear un producto necesito el nombre.\n"
-                    "Ejemplo: *\"Crear producto Arroz Diana a 2500 con 20 unidades\"*."
+                    "📦 **Crear Nuevo Producto**\n\n"
+                    "Por favor escriba el **nombre del producto** que desea agregar:",
+                    parse_mode="Markdown",
                 )
                 return
 
-            # Si el usuario no especificó el precio, activar el flujo guiado guardando el nombre
             if price <= 0:
                 await state.clear()
                 await state.update_data(name=name)
@@ -293,7 +421,6 @@ async def handle_nlp_message(
                 )
                 return
 
-            # Si ya se proporcionaron los datos necesarios, crear de inmediato en la BD
             try:
                 prod, _ = await product_service.create_product(
                     session=session,
@@ -325,7 +452,7 @@ async def handle_nlp_message(
                 return
 
         # -------------------------------------------------------------
-        # 4. Consultar balance / dinero en caja
+        # 8. Consultar balance / dinero en caja (get_balance)
         # -------------------------------------------------------------
         elif action == "get_balance":
             period_code = (params.get("period") or "hoy").lower()
@@ -349,19 +476,34 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 5. Registrar gasto
+        # 9. Registrar gasto (register_expense)
         # -------------------------------------------------------------
         elif action == "register_expense":
             concept = (params.get("concept") or "").strip()
-            amount = int(params.get("amount") or 0)
+            amount_val = params.get("amount")
+            amount = int(amount_val) if amount_val is not None and str(amount_val).isdigit() else 0
             category = (params.get("category") or "Otros").strip()
             payment_method = (params.get("payment_method") or "efectivo").lower()
 
+            # Si faltan datos clave, iniciar flujo interactivo guiado
             if not concept or amount <= 0:
-                await message.answer(
-                    "Para registrar un gasto necesito el concepto y el valor.\n"
-                    "Ejemplo: *\"Registrar gasto de 12000 en bolsas plásticas\"*."
-                )
+                await state.clear()
+                if concept:
+                    await state.update_data(concept=concept)
+                    await state.set_state(ExpenseCreateState.waiting_category)
+                    await message.answer(
+                        f"💸 **Registrar Gasto: {concept}**\n\n"
+                        "Seleccione la categoría del gasto:",
+                        reply_markup=get_expense_categories_keyboard(),
+                        parse_mode="Markdown",
+                    )
+                else:
+                    await state.set_state(ExpenseCreateState.waiting_concept)
+                    await message.answer(
+                        "💸 **Registrar Gasto del Negocio**\n\n"
+                        "¿En qué se gastó el dinero? Ingrese el concepto (ejemplo: *bolsas plásticas*, *recibo luz*):",
+                        parse_mode="Markdown",
+                    )
                 return
 
             if payment_method not in ("efectivo", "transferencia"):
@@ -392,7 +534,7 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 6. Consultar fiados / deudas
+        # 10. Consultar fiados / deudas (get_debts)
         # -------------------------------------------------------------
         elif action == "get_debts":
             customer_name = (params.get("customer_name") or "").strip()
@@ -419,7 +561,6 @@ async def handle_nlp_message(
                     await message.answer(f"👤 **{customer.name}** está al día y no tiene deudas pendientes.")
                 return
 
-            # Resumen general de fiados
             debt_summary = await credit_service.get_store_debt_summary(session, current_store.id)
             saldo_total = debt_summary["saldo_total_pendiente"]
             count = debt_summary["deudas_pendientes_count"]
@@ -434,16 +575,17 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 7. Registrar abono a deuda
+        # 11. Registrar abono a deuda (register_payment)
         # -------------------------------------------------------------
         elif action == "register_payment":
             customer_name = (params.get("customer_name") or "").strip()
-            amount = int(params.get("amount") or 0)
+            amount_val = params.get("amount")
+            amount = int(amount_val) if amount_val is not None and str(amount_val).isdigit() else 0
             payment_method = (params.get("payment_method") or "efectivo").lower()
 
             if not customer_name or amount <= 0:
                 await message.answer(
-                    "Para registrar un abono necesito el nombre del cliente y el monto.\n"
+                    "💵 Para registrar un abono necesito el nombre del cliente y el monto.\n"
                     "Ejemplo: *\"Don Pedro abona 20.000 en efectivo\"*."
                 )
                 return
@@ -486,19 +628,24 @@ async def handle_nlp_message(
             return
 
         # -------------------------------------------------------------
-        # 8. Ayuda
+        # 12. Ayuda (help)
         # -------------------------------------------------------------
         elif action == "help":
             await message.answer(
                 "🤖 **Asistente de BarrioMarket**\n\n"
-                "Puedo realizar todas las operaciones de tu tienda mediante lenguaje natural:\n\n"
-                "📦 **Crear e Inventario:**\n"
-                "• *\"Crear producto Arroz Diana a 2500 con 20 unidades\"*\n"
-                "• *\"Añadir leche a 3500\"*\n"
-                "• *\"Consultar inventario\"* o *\"Buscar aceite\"*\n\n"
+                "Comprendo y ejecuto las siguientes acciones de tu negocio:\n\n"
+                "📋 **Navegación:**\n"
+                "• *\"Ver menú\"* o *\"Menú principal\"*\n\n"
                 "🛒 **Ventas:**\n"
+                "• *\"Registrar venta fiada\"* o *\"Vender fiado\"*\n"
                 "• *\"Vender 2 paquetes de café en efectivo\"*\n"
                 "• *\"Fiar 3 gaseosas a Doña Maria\"*\n\n"
+                "👥 **Clientes:**\n"
+                "• *\"Crear cliente Don Pedro\"*\n"
+                "• *\"Ver clientes\"*\n\n"
+                "📦 **Inventario:**\n"
+                "• *\"Crear producto Arroz Diana a 2500 con 20 unidades\"*\n"
+                "• *\"Consultar inventario\"* o *\"Buscar aceite\"*\n\n"
                 "💵 **Caja y Gastos:**\n"
                 "• *\"¿Cuánto dinero hay en caja hoy?\"*\n"
                 "• *\"Registrar gasto de 20.000 en arriendo\"*\n\n"
@@ -515,14 +662,15 @@ async def handle_nlp_message(
         # -------------------------------------------------------------
         else:
             await message.answer(
-                "🤖 Disculpa, no comprendí la acción o se encuentra fuera de mi función como asistente de tu tienda.\n\n"
-                "Prueba con órdenes cotidianas como:\n"
+                "🤖 Disculpa, no comprendí bien esa solicitud o está fuera de las funciones de la tienda.\n\n"
+                "Prueba con opciones como:\n"
+                "• *\"Ver menú\"*\n"
+                "• *\"Registrar venta fiada\"*\n"
+                "• *\"Crear cliente Don Jaime\"*\n"
                 "• *\"Crear producto Leche a 3500 con 10 unidades\"*\n"
-                "• *\"Vender 3 arroces en efectivo\"*\n"
                 "• *\"Consultar inventario\"*\n"
-                "• *\"Cuánto dinero se ha vendido hoy\"*\n"
-                "• *\"Registrar gasto de 10000 en transporte\"*\n\n"
-                "O escribe **/menu** para navegar por botones.",
+                "• *\"Cuánto dinero hay en caja hoy\"*\n\n"
+                "O escribe **/menu** para ver los botones principales.",
                 parse_mode="Markdown",
             )
 
