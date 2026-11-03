@@ -5,7 +5,7 @@ los analiza con Groq LLM mediante ``parse_intent`` y ejecuta o redirige a
 la funcionalidad correspondiente del sistema:
 - Ver menú principal (show_menu)
 - Iniciar flujo de venta interactivo / fiado (start_sale_flow)
-- Registrar venta directa (register_sale) con sugerencia si el producto no existe
+- Registrar venta directa (register_sale) resolviendo ambigüedades con botones si hay múltiples coincidencias
 - Crear clientes directo o guiado (create_customer)
 - Consultar clientes (list_customers)
 - Crear productos directo o guiado (add_product)
@@ -51,8 +51,95 @@ nlp_router = Router(name="nlp")
 
 
 # =====================================================================
-# Callbacks para creación de producto asistida desde NLP
+# Callbacks para resolución de ambigüedad y creación desde NLP
 # =====================================================================
+
+@nlp_router.callback_query(F.data.startswith("nlp_sel_prod:"))
+async def handle_nlp_product_selected(
+    callback: CallbackQuery,
+    session: AsyncSession,
+    current_user: User | None,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Procesa la selección de producto cuando hubo ambigüedad (múltiples opciones)."""
+    await callback.answer()
+    if not callback.message or not current_store or not current_user:
+        return
+
+    product_id = int(callback.data.split(":")[1])
+    data = await state.get_data()
+    quantity = int(data.get("nlp_quantity", 1))
+    payment_method = data.get("nlp_payment_method", "efectivo")
+    customer_name = data.get("nlp_customer_name")
+
+    product = await product_service.get_product_by_id(session, current_store.id, product_id)
+    if not product or not product.is_active:
+        await callback.message.answer("El producto seleccionado ya no está disponible.")
+        await state.clear()
+        return
+
+    # Si es fiado, asociar o crear cliente
+    customer_id = None
+    if payment_method == "fiado":
+        if not customer_name:
+            await callback.message.answer(
+                "📒 Para registrar una venta fiada necesito saber a quién se la fías.\n"
+                "Por ejemplo: *\"Fiar a Don Pedro\"*."
+            )
+            await state.clear()
+            return
+
+        customers = await customer_service.search_customers(
+            session, current_store.id, query_text=customer_name, active_only=True
+        )
+        if customers:
+            customer = customers[0]
+        else:
+            customer = await customer_service.create_customer(session, current_store.id, name=customer_name)
+        customer_id = customer.id
+
+    try:
+        items_payload = [{"product_id": product.id, "quantity": quantity}]
+        sale = await sales_service.create_sale(
+            session=session,
+            store_id=current_store.id,
+            user_id=current_user.id,
+            items=items_payload,
+            payment_method=payment_method,
+            customer_id=customer_id,
+        )
+        await state.clear()
+
+        if payment_method == "fiado":
+            await callback.message.answer(
+                f"✅ **¡Venta fiada registrada!** 📒\n\n"
+                f"• Venta: `{sale.invoice_code}`\n"
+                f"• Cliente: **{customer_name}**\n"
+                f"• Producto: {product.name} ({product.presentation}) x {quantity}\n"
+                f"• Total fiado: `{format_cop(sale.total)}`\n\n"
+                f"Se descontó del inventario y se sumó a la deuda de {customer_name}.",
+                parse_mode="Markdown",
+            )
+        else:
+            pm_text = "Efectivo" if payment_method == "efectivo" else "Transferencia"
+            await callback.message.answer(
+                f"✅ **¡Venta registrada con éxito!** 🎉\n\n"
+                f"• Venta: `{sale.invoice_code}`\n"
+                f"• Producto: {product.name} ({product.presentation}) x {quantity}\n"
+                f"• Total: `{format_cop(sale.total)}`\n"
+                f"• Medio de pago: {pm_text}\n"
+                f"• Stock restante: {product.current_stock} unidades",
+                parse_mode="Markdown",
+            )
+    except sales_service.InsufficientStockSaleError as e:
+        await callback.message.answer(f"⚠️ **Stock insuficiente:** {e}", parse_mode="Markdown")
+        await state.clear()
+    except Exception as exc:
+        logger.error("Error al procesar venta tras desambiguación: %s", exc, exc_info=True)
+        await callback.message.answer(f"⚠️ Error al registrar la venta: {exc}")
+        await state.clear()
+
 
 @nlp_router.callback_query(F.data.startswith("nlp_add_prod:"))
 async def handle_nlp_add_product_prompt(
@@ -82,11 +169,11 @@ async def handle_nlp_cancel_add(
     callback: CallbackQuery,
     state: FSMContext,
 ) -> None:
-    """Cancela la creación del producto."""
+    """Cancela la creación del producto o la selección."""
     await callback.answer("Operación descartada")
     await state.clear()
     if callback.message:
-        await callback.message.answer("Entendido. No se añadió ningún producto.")
+        await callback.message.answer("Entendido. Operación cancelada.")
 
 
 # =====================================================================
@@ -185,7 +272,6 @@ async def handle_nlp_message(
             customer_name = (params.get("customer_name") or "").strip()
 
             if not product_name:
-                # Si no se especificó producto, derivar al flujo de venta
                 await state.clear()
                 await state.update_data(cart=[])
                 await state.set_state(SaleCartState.waiting_product_search)
@@ -203,7 +289,7 @@ async def handle_nlp_message(
 
             products = await product_service.search_products(session, current_store.id, query_text=product_name)
 
-            # Si el producto no existe, preguntar si desea añadirlo con botones Sí / No
+            # Caso A: El producto no existe en el catálogo -> Preguntar si desea añadirlo
             if not products:
                 buttons = [
                     [
@@ -226,7 +312,47 @@ async def handle_nlp_message(
                 )
                 return
 
-            product = products[0]
+            # Caso B: Hay MÚLTIPLES coincidencias (ambigüedad de marca o presentación)
+            # Ejemplo: "arroz" -> [Arroz Diana 1kg, Arroz Roa 500g]
+            # Si hay más de un producto y ninguno es una coincidencia exacta insensible a mayúsculas
+            exact_matches = [p for p in products if p.name.strip().lower() == product_name.strip().lower()]
+            if len(products) > 1 and len(exact_matches) != 1:
+                # Guardar en FSM temporalmente los parámetros de la venta para ejecutarlos al seleccionar
+                await state.clear()
+                await state.update_data(
+                    nlp_quantity=quantity,
+                    nlp_payment_method=payment_method,
+                    nlp_customer_name=customer_name,
+                )
+
+                buttons = []
+                for p in products[:8]:
+                    stock_icon = "🟢" if p.current_stock > p.min_stock else ("🟡" if p.current_stock > 0 else "🔴 Agotado")
+                    btn_text = f"{stock_icon} {p.name} ({p.presentation}) · {format_cop(p.price)}"
+                    if len(btn_text) > 42:
+                        btn_text = btn_text[:39] + "..."
+                    buttons.append([
+                        InlineKeyboardButton(
+                            text=btn_text,
+                            callback_data=f"nlp_sel_prod:{p.id}"
+                        )
+                    ])
+
+                buttons.append([
+                    InlineKeyboardButton(text="❌ Cancelar", callback_data="nlp_cancel_add")
+                ])
+                keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
+
+                await message.answer(
+                    f"🤔 Encontré **{len(products)} productos** relacionados con **'{product_name}'**.\n\n"
+                    f"¿Cuál de ellos deseas vender (x {quantity} unid.)?",
+                    reply_markup=keyboard,
+                    parse_mode="Markdown",
+                )
+                return
+
+            # Caso C: Coincidencia única o exacta
+            product = exact_matches[0] if len(exact_matches) == 1 else products[0]
 
             # Si es fiado, asociar o crear cliente si se indicó
             customer_id = None
@@ -288,7 +414,6 @@ async def handle_nlp_message(
             doc = (params.get("document_id") or "").strip() or None
             phone = (params.get("phone") or "").strip() or None
 
-            # Si no se indicó nombre, iniciar flujo interactivo
             if not name or len(name) < 2:
                 await state.clear()
                 await state.set_state(CustomerCreateState.waiting_name)
@@ -485,7 +610,6 @@ async def handle_nlp_message(
             category = (params.get("category") or "Otros").strip()
             payment_method = (params.get("payment_method") or "efectivo").lower()
 
-            # Si faltan datos clave, iniciar flujo interactivo guiado
             if not concept or amount <= 0:
                 await state.clear()
                 if concept:
