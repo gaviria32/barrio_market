@@ -11,6 +11,7 @@ from app.bot.handlers.credit import credit_router
 from app.bot.handlers.expenses import expenses_router
 from app.bot.handlers.inventory import inventory_router
 from app.bot.handlers.menu import menu_router
+from app.bot.handlers.nlp import nlp_router
 from app.bot.handlers.reports import reports_router
 from app.bot.handlers.sales import sales_router
 from app.bot.handlers.start import start_router
@@ -50,13 +51,19 @@ def setup_bot_and_dispatcher() -> tuple[Bot, Dispatcher]:
     dp.message.middleware(auth_middleware)
     dp.callback_query.middleware(auth_middleware)
 
-    # Registrar routers
+    # 1. Registrar comandos de inicio y menú
     dp.include_router(start_router)
+    dp.include_router(menu_router)
+
+    # 2. Registrar el router de Lenguaje Natural (NLP con Groq) ANTES de los routers de búsqueda
+    # para procesar la intención completa del usuario
+    dp.include_router(nlp_router)
+
+    # 3. Registrar routers específicos de flujos FSM (ventas, crédito, gastos, reportes, inventario)
     dp.include_router(sales_router)
     dp.include_router(credit_router)
     dp.include_router(expenses_router)
     dp.include_router(reports_router)
     dp.include_router(inventory_router)
-    dp.include_router(menu_router)
 
     return bot, dp

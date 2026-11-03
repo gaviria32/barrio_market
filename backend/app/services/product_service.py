@@ -80,6 +80,21 @@ async def get_product_by_id(
     return result.scalar_one_or_none()
 
 
+async def get_product_by_name(
+    session: AsyncSession,
+    store_id: int,
+    name: str,
+) -> Product | None:
+    """Return a product (active) matching the given name (case‑insensitive)."""
+    stmt = select(Product).where(
+        Product.store_id == store_id,
+        Product.is_active.is_(True),
+        func.lower(Product.name) == name.strip().lower(),
+    )
+    result = await session.execute(stmt)
+    return result.scalar_one_or_none()
+
+
 async def create_product(
     session: AsyncSession,
     store_id: int,
