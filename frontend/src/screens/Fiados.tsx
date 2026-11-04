@@ -90,7 +90,7 @@ export const FiadosScreen: React.FC = () => {
             gap: 6,
             background: 'none',
             border: 'none',
-            color: '#2563eb',
+            color: 'var(--tg-button, #2563eb)',
             fontSize: 14,
             fontWeight: 500,
             cursor: 'pointer',
@@ -102,35 +102,35 @@ export const FiadosScreen: React.FC = () => {
         </button>
 
         <div style={{ marginBottom: 18 }}>
-          <h1 style={{ fontSize: 22, fontWeight: 700, color: '#111827' }}>
+          <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--tg-text)' }}>
             {detailData.customer.name}
           </h1>
           {detailData.customer.document_id && (
-            <p style={{ fontSize: 13, color: '#6b7280' }}>C.C. {detailData.customer.document_id}</p>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>C.C. {detailData.customer.document_id}</p>
           )}
           {detailData.customer.phone && (
-            <p style={{ fontSize: 13, color: '#6b7280' }}>Teléfono: {detailData.customer.phone}</p>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>Teléfono: {detailData.customer.phone}</p>
           )}
         </div>
 
         <div className="card" style={{ marginBottom: 20 }}>
           <div className="card-title">Saldo actual pendiente</div>
-          <div className="card-value" style={{ color: '#1d4ed8', fontSize: 26 }}>
+          <div className="card-value" style={{ color: 'var(--color-blue)', fontSize: 26 }}>
             {detailData.customer.formatted_pending_balance}
           </div>
-          <div style={{ fontSize: 12, color: '#6b7280', marginTop: 4 }}>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
             Deuda total acumulada a la fecha
           </div>
         </div>
 
         {/* Historial de movimientos */}
         <div>
-          <h3 style={{ fontSize: 15, fontWeight: 600, color: '#374151', marginBottom: 12 }}>
+          <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--tg-text)', marginBottom: 12 }}>
             Historial de movimientos ({detailData.movements.length})
           </h3>
 
           {detailData.movements.length === 0 ? (
-            <p style={{ fontSize: 13, color: '#6b7280' }}>No registra movimientos.</p>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No registra movimientos.</p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {detailData.movements.map((m, idx) => (
@@ -141,7 +141,7 @@ export const FiadosScreen: React.FC = () => {
                     alignItems: 'flex-start',
                     justifyContent: 'space-between',
                     padding: '12px 14px',
-                    backgroundColor: '#ffffff',
+                    backgroundColor: 'var(--card-bg)',
                     border: '1px solid #e5e7eb',
                     borderRadius: 10,
                   }}
@@ -152,7 +152,7 @@ export const FiadosScreen: React.FC = () => {
                         width: 32,
                         height: 32,
                         borderRadius: 8,
-                        backgroundColor: m.type === 'abono' ? '#dcfce7' : '#eff6ff',
+                        backgroundColor: m.type === 'abono' ? '#dcfce7' : 'var(--info-box-bg)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -160,17 +160,17 @@ export const FiadosScreen: React.FC = () => {
                       }}
                     >
                       {m.type === 'abono' ? (
-                        <ArrowDownLeft size={18} color="#15803d" />
+                        <ArrowDownLeft size={18} color='var(--color-green)' />
                       ) : (
-                        <ArrowUpRight size={18} color="#1d4ed8" />
+                        <ArrowUpRight size={18} color='var(--color-blue)' />
                       )}
                     </div>
                     <div>
-                      <div style={{ fontSize: 14, fontWeight: 600, color: '#111827' }}>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--tg-text)' }}>
                         {m.title}
                       </div>
-                      <div style={{ fontSize: 12, color: '#9ca3af' }}>{m.formatted_date}</div>
-                      <div style={{ fontSize: 11, color: '#6b7280', marginTop: 2 }}>{m.subtext}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{m.formatted_date}</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{m.subtext}</div>
                     </div>
                   </div>
 
@@ -178,7 +178,7 @@ export const FiadosScreen: React.FC = () => {
                     style={{
                       fontSize: 14,
                       fontWeight: 700,
-                      color: m.type === 'abono' ? '#15803d' : '#1d4ed8',
+                      color: m.type === 'abono' ? 'var(--color-green)' : 'var(--color-blue)',
                     }}
                   >
                     {m.formatted_amount}
@@ -189,7 +189,7 @@ export const FiadosScreen: React.FC = () => {
           )}
         </div>
 
-        <div style={{ backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 10, padding: 14, fontSize: 13, color: '#6b7280', marginTop: 20 }}>
+        <div style={{ backgroundColor: 'var(--app-secondary-bg)', border: '1px solid #e5e7eb', borderRadius: 10, padding: 14, fontSize: 13, color: 'var(--text-muted)', marginTop: 20 }}>
           Para registrar un nuevo abono a este cliente, use la opción <strong>Clientes y Fiados 📒</strong> en el menú del bot.
         </div>
       </div>
@@ -201,10 +201,10 @@ export const FiadosScreen: React.FC = () => {
       {/* Resumen superior */}
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-title">Total fiados pendientes</div>
-        <div className="card-value" style={{ color: '#1d4ed8' }}>
+        <div className="card-value" style={{ color: 'var(--color-blue)' }}>
           {data?.formatted_total_pendiente || '$ 0'}
         </div>
-        <div style={{ fontSize: 12, color: '#6b7280', marginTop: 4 }}>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
           {data?.customers_count || 0} clientes con deuda activa
         </div>
       </div>
@@ -219,7 +219,7 @@ export const FiadosScreen: React.FC = () => {
       >
         <Search
           size={18}
-          color="#9ca3af"
+          color='var(--text-muted)'
           style={{ position: 'absolute', left: 12, top: 12 }}
         />
         <input
@@ -237,7 +237,7 @@ export const FiadosScreen: React.FC = () => {
       ) : error ? (
         <ErrorView message={error} onRetry={loadFiados} />
       ) : data?.customers.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '40px 16px', color: '#6b7280' }}>
+        <div style={{ textAlign: 'center', padding: '40px 16px', color: 'var(--text-muted)' }}>
           {search ? 'No se encontraron clientes con esa búsqueda.' : 'No hay fiados pendientes en este momento.'}
         </div>
       ) : (
@@ -251,16 +251,16 @@ export const FiadosScreen: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 padding: '14px',
-                backgroundColor: '#ffffff',
+                backgroundColor: 'var(--card-bg)',
                 border: '1px solid #e5e7eb',
                 borderRadius: 10,
                 cursor: 'pointer',
               }}
             >
               <div>
-                <div style={{ fontSize: 15, fontWeight: 600, color: '#111827' }}>{c.name}</div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--tg-text)' }}>{c.name}</div>
                 {c.document_id && (
-                  <div style={{ fontSize: 12, color: '#6b7280' }}>C.C. {c.document_id}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>C.C. {c.document_id}</div>
                 )}
                 <span className="badge badge-blue" style={{ marginTop: 4 }}>
                   {c.last_movement_text}
@@ -268,10 +268,10 @@ export const FiadosScreen: React.FC = () => {
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div style={{ fontSize: 15, fontWeight: 700, color: '#1d4ed8' }}>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--color-blue)' }}>
                   {c.formatted_pending_balance}
                 </div>
-                <ChevronRight size={18} color="#9ca3af" />
+                <ChevronRight size={18} color='var(--text-muted)' />
               </div>
             </div>
           ))}

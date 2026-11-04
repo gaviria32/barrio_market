@@ -52,6 +52,10 @@ export interface TelegramWebApp {
   ready(): void;
   expand(): void;
   close(): void;
+  setHeaderColor?(color: string): void;
+  setBackgroundColor?(color: string): void;
+  onEvent?(eventType: string, eventHandler: () => void): void;
+  offEvent?(eventType: string, eventHandler: () => void): void;
 }
 
 declare global {

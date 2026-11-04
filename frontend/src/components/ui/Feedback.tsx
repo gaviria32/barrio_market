@@ -11,10 +11,10 @@ export const ErrorView: React.FC<ErrorViewProps> = ({ message, onRetry, isAuthEr
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh', padding: 24, textAlign: 'center' }}>
       <AlertCircle size={48} color={isAuthError ? '#f59e0b' : '#ef4444'} style={{ marginBottom: 16 }} />
-      <h2 style={{ fontSize: 18, fontWeight: 700, color: '#111827', marginBottom: 8 }}>
+      <h2 style={{ fontSize: 18, fontWeight: 700, color: 'var(--tg-text)', marginBottom: 8 }}>
         {isAuthError ? 'Sesión no disponible' : 'Ocurrió un problema'}
       </h2>
-      <p style={{ fontSize: 14, color: '#6b7280', marginBottom: 20, maxWidth: 300 }}>
+      <p style={{ fontSize: 14, color: 'var(--text-muted)', marginBottom: 20, maxWidth: 300 }}>
         {isAuthError
           ? 'Por favor cierre este panel y vuelva a abrirlo desde el menú del bot en Telegram.'
           : message || 'No pudimos cargar la información en este momento.'}
@@ -26,8 +26,8 @@ export const ErrorView: React.FC<ErrorViewProps> = ({ message, onRetry, isAuthEr
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            backgroundColor: '#2563eb',
-            color: '#ffffff',
+            backgroundColor: 'var(--tg-button, #2563eb)',
+            color: 'var(--card-bg)',
             border: 'none',
             borderRadius: 8,
             padding: '10px 20px',

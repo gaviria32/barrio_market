@@ -91,7 +91,7 @@ export const VentasScreen: React.FC = () => {
             gap: 6,
             background: 'none',
             border: 'none',
-            color: '#2563eb',
+            color: 'var(--tg-button, #2563eb)',
             fontSize: 14,
             fontWeight: 500,
             cursor: 'pointer',
@@ -113,10 +113,10 @@ export const VentasScreen: React.FC = () => {
                 ? 'Transferencia'
                 : 'Efectivo'}
             </span>
-            <span style={{ fontSize: 13, color: '#6b7280' }}>{detailData.invoice_code}</span>
+            <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{detailData.invoice_code}</span>
           </div>
-          <h1 style={{ fontSize: 24, fontWeight: 700, color: '#111827' }}>{detailData.formatted_total}</h1>
-          <p style={{ fontSize: 13, color: '#6b7280' }}>{detailData.formatted_datetime}</p>
+          <h1 style={{ fontSize: 24, fontWeight: 700, color: 'var(--tg-text)' }}>{detailData.formatted_total}</h1>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>{detailData.formatted_datetime}</p>
         </div>
 
         {/* Tarjetas de dinero recibido vs fiado pendiente */}
@@ -124,13 +124,13 @@ export const VentasScreen: React.FC = () => {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 18 }}>
             <div className="card">
               <div className="card-title">Dinero recibido</div>
-              <div className="card-value" style={{ color: '#15803d' }}>
+              <div className="card-value" style={{ color: 'var(--color-green)' }}>
                 {detailData.formatted_dinero_recibido}
               </div>
             </div>
             <div className="card">
               <div className="card-title">Pendiente por cobrar</div>
-              <div className="card-value" style={{ color: '#1d4ed8' }}>
+              <div className="card-value" style={{ color: 'var(--color-blue)' }}>
                 {detailData.formatted_pendiente_por_cobrar}
               </div>
             </div>
@@ -139,7 +139,7 @@ export const VentasScreen: React.FC = () => {
 
         {/* Desglose de productos */}
         <div style={{ marginBottom: 20 }}>
-          <h3 style={{ fontSize: 15, fontWeight: 600, color: '#374151', marginBottom: 10 }}>
+          <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--tg-text)', marginBottom: 10 }}>
             Productos ({detailData.items.length})
           </h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -151,20 +151,20 @@ export const VentasScreen: React.FC = () => {
                   justifyContent: 'space-between',
                   alignItems: 'center',
                   padding: '10px 12px',
-                  backgroundColor: '#ffffff',
+                  backgroundColor: 'var(--card-bg)',
                   border: '1px solid #e5e7eb',
                   borderRadius: 8,
                 }}
               >
                 <div>
-                  <div style={{ fontSize: 14, fontWeight: 600, color: '#111827' }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--tg-text)' }}>
                     {it.product_name}
                   </div>
-                  <div style={{ fontSize: 12, color: '#6b7280' }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     {it.quantity} x {it.formatted_unit_price} {it.presentation && `(${it.presentation})`}
                   </div>
                 </div>
-                <div style={{ fontSize: 14, fontWeight: 700, color: '#111827' }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--tg-text)' }}>
                   {it.formatted_subtotal}
                 </div>
               </div>
@@ -172,7 +172,7 @@ export const VentasScreen: React.FC = () => {
           </div>
         </div>
 
-        <div style={{ backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 10, padding: 14, fontSize: 13, color: '#6b7280' }}>
+        <div style={{ backgroundColor: 'var(--app-secondary-bg)', border: '1px solid #e5e7eb', borderRadius: 10, padding: 14, fontSize: 13, color: 'var(--text-muted)' }}>
           Para anular esta venta, use el comando <strong>/ventas</strong> en el chat del bot de Telegram.
         </div>
       </div>
@@ -212,7 +212,7 @@ export const VentasScreen: React.FC = () => {
           </div>
           <div className="card">
             <div className="card-title">En fiados</div>
-            <div className="card-value" style={{ color: '#1d4ed8' }}>
+            <div className="card-value" style={{ color: 'var(--color-blue)' }}>
               {data.formatted_fiados_total}
             </div>
           </div>
@@ -229,7 +229,7 @@ export const VentasScreen: React.FC = () => {
       >
         <Search
           size={18}
-          color="#9ca3af"
+          color='var(--text-muted)'
           style={{ position: 'absolute', left: 12, top: 12 }}
         />
         <input
@@ -247,7 +247,7 @@ export const VentasScreen: React.FC = () => {
       ) : error ? (
         <ErrorView message={error} onRetry={loadSales} />
       ) : data?.sales.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '40px 16px', color: '#6b7280' }}>
+        <div style={{ textAlign: 'center', padding: '40px 16px', color: 'var(--text-muted)' }}>
           No se registraron ventas en este periodo.
         </div>
       ) : (
@@ -261,7 +261,7 @@ export const VentasScreen: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 padding: '12px 14px',
-                backgroundColor: '#ffffff',
+                backgroundColor: 'var(--card-bg)',
                 border: '1px solid #e5e7eb',
                 borderRadius: 10,
                 cursor: 'pointer',
@@ -270,12 +270,12 @@ export const VentasScreen: React.FC = () => {
             >
               <div style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#374151' }}>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--tg-text)' }}>
                     {s.invoice_code}
                   </span>
-                  <span style={{ fontSize: 12, color: '#9ca3af' }}>· {s.formatted_time}</span>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>· {s.formatted_time}</span>
                 </div>
-                <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {s.products_summary || 'Venta de productos'}
                 </div>
                 <span className={`badge badge-${s.badge_color}`} style={{ marginTop: 4 }}>
@@ -284,10 +284,10 @@ export const VentasScreen: React.FC = () => {
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div style={{ fontSize: 15, fontWeight: 700, color: s.status === 'anulada' ? '#9ca3af' : '#111827' }}>
+                <div style={{ fontSize: 15, fontWeight: 700, color: s.status === 'anulada' ? 'var(--text-muted)' : 'var(--tg-text)' }}>
                   {s.formatted_total}
                 </div>
-                <ChevronRight size={18} color="#9ca3af" />
+                <ChevronRight size={18} color='var(--text-muted)' />
               </div>
             </div>
           ))}

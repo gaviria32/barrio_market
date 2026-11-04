@@ -44,7 +44,7 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
             gap: 6,
             background: 'none',
             border: 'none',
-            color: '#2563eb',
+            color: 'var(--tg-button, #2563eb)',
             fontSize: 14,
             fontWeight: 500,
             cursor: 'pointer',
@@ -56,7 +56,7 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
         </button>
       )}
 
-      <h1 style={{ fontSize: 20, fontWeight: 700, color: '#111827', marginBottom: 14 }}>
+      <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--tg-text)', marginBottom: 14 }}>
         Informes y métricas
       </h1>
 
@@ -89,7 +89,7 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
       ) : !data ? null : (
         <div>
           {/* Subtítulo con fecha */}
-          <p style={{ fontSize: 13, color: '#6b7280', marginBottom: 14 }}>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 14 }}>
             {data.period_label}
           </p>
 
@@ -103,19 +103,19 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
                 </div>
                 <div className="card">
                   <div className="card-title">Dinero recibido</div>
-                  <div className="card-value" style={{ color: '#15803d' }}>
+                  <div className="card-value" style={{ color: 'var(--color-green)' }}>
                     {formatCOP(data.cards.dinero_recibido)}
                   </div>
                 </div>
                 <div className="card">
                   <div className="card-title">Gastos pagados</div>
-                  <div className="card-value" style={{ color: '#b91c1c' }}>
+                  <div className="card-value" style={{ color: 'var(--color-red)' }}>
                     {formatCOP(data.cards.gastos_pagados)}
                   </div>
                 </div>
                 <div className="card">
                   <div className="card-title">Fiados pendientes</div>
-                  <div className="card-value" style={{ color: '#1d4ed8' }}>
+                  <div className="card-value" style={{ color: 'var(--color-blue)' }}>
                     {formatCOP(data.cards.fiados_pendientes)}
                   </div>
                 </div>
@@ -123,8 +123,8 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
 
               {/* Top productos más vendidos */}
               <div style={{ marginBottom: 20 }}>
-                <h3 style={{ fontSize: 15, fontWeight: 600, color: '#374151', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <TrendingUp size={16} color="#2563eb" /> Productos más vendidos hoy
+                <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--tg-text)', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <TrendingUp size={16} color='var(--tg-button, #2563eb)' /> Productos más vendidos hoy
                 </h3>
                 {data.top_products && data.top_products.length > 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -136,27 +136,27 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
                           justifyContent: 'space-between',
                           alignItems: 'center',
                           padding: '10px 12px',
-                          backgroundColor: '#ffffff',
+                          backgroundColor: 'var(--card-bg)',
                           border: '1px solid #e5e7eb',
                           borderRadius: 8,
                         }}
                       >
                         <div>
-                          <div style={{ fontSize: 14, fontWeight: 600, color: '#111827' }}>
+                          <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--tg-text)' }}>
                             {idx + 1}. {p.name}
                           </div>
-                          <div style={{ fontSize: 12, color: '#6b7280' }}>
+                          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                             {p.quantity} unidades vendidas
                           </div>
                         </div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: '#111827' }}>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--tg-text)' }}>
                           {p.formatted_total}
                         </div>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p style={{ fontSize: 13, color: '#6b7280' }}>Aún no hay ventas confirmadas hoy.</p>
+                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>Aún no hay ventas confirmadas hoy.</p>
                 )}
               </div>
 
@@ -167,15 +167,15 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
                     display: 'flex',
                     alignItems: 'center',
                     gap: 10,
-                    backgroundColor: '#fffbeb',
+                    backgroundColor: 'var(--alert-box-bg)',
                     border: '1px solid #fde68a',
                     borderRadius: 10,
                     padding: 12,
                     fontSize: 13,
-                    color: '#92400e',
+                    color: 'var(--alert-box-text)',
                   }}
                 >
-                  <AlertTriangle size={18} color="#d97706" style={{ flexShrink: 0 }} />
+                  <AlertTriangle size={18} color='var(--color-amber)' style={{ flexShrink: 0 }} />
                   <span>{data.stock_alert.message}</span>
                 </div>
               )}
@@ -217,7 +217,7 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
                               justifyContent: 'flex-end',
                             }}
                           >
-                            <span style={{ fontSize: 10, fontWeight: 600, color: '#4b5563', marginBottom: 4 }}>
+                            <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 4 }}>
                               {bar.total > 0 ? `${Math.round(bar.total / 1000)}k` : '0'}
                             </span>
                             <div
@@ -225,15 +225,15 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
                                 width: '100%',
                                 maxWidth: 32,
                                 height: `${heightPct}%`,
-                                backgroundColor: bar.total > 0 ? '#2563eb' : '#e5e7eb',
+                                backgroundColor: bar.total > 0 ? 'var(--tg-button, #2563eb)' : 'var(--card-border)',
                                 borderRadius: '4px 4px 0 0',
                                 transition: 'height 0.3s ease',
                               }}
                             />
-                            <span style={{ fontSize: 11, color: '#6b7280', marginTop: 6 }}>
+                            <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6 }}>
                               {bar.day_name}
                             </span>
-                            <span style={{ fontSize: 10, color: '#9ca3af' }}>
+                            <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
                               {bar.day_number}
                             </span>
                           </div>
@@ -253,19 +253,19 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
                   </div>
                   <div className="card">
                     <div className="card-title">Dinero recibido</div>
-                    <div className="card-value" style={{ color: '#15803d' }}>
+                    <div className="card-value" style={{ color: 'var(--color-green)' }}>
                       {formatCOP(data.period_totals.dinero_recibido)}
                     </div>
                   </div>
                   <div className="card">
                     <div className="card-title">Gastos pagados</div>
-                    <div className="card-value" style={{ color: '#b91c1c' }}>
+                    <div className="card-value" style={{ color: 'var(--color-red)' }}>
                       {formatCOP(data.period_totals.gastos_pagados)}
                     </div>
                   </div>
                   <div className="card">
                     <div className="card-title">Fiados pendientes</div>
-                    <div className="card-value" style={{ color: '#1d4ed8' }}>
+                    <div className="card-value" style={{ color: 'var(--color-blue)' }}>
                       {formatCOP(data.period_totals.fiados_pendientes_actual)}
                     </div>
                   </div>
@@ -283,19 +283,19 @@ export const ReportesScreen: React.FC<ReportesScreenProps> = ({ onBackToMas }) =
               </div>
               <div className="card">
                 <div className="card-title">Dinero recibido</div>
-                <div className="card-value" style={{ color: '#15803d' }}>
+                <div className="card-value" style={{ color: 'var(--color-green)' }}>
                   {formatCOP(data.period_totals.dinero_recibido)}
                 </div>
               </div>
               <div className="card">
                 <div className="card-title">Gastos pagados</div>
-                <div className="card-value" style={{ color: '#b91c1c' }}>
+                <div className="card-value" style={{ color: 'var(--color-red)' }}>
                   {formatCOP(data.period_totals.gastos_pagados)}
                 </div>
               </div>
               <div className="card">
                 <div className="card-title">Fiados pendientes</div>
-                <div className="card-value" style={{ color: '#1d4ed8' }}>
+                <div className="card-value" style={{ color: 'var(--color-blue)' }}>
                   {formatCOP(data.period_totals.fiados_pendientes_actual)}
                 </div>
               </div>

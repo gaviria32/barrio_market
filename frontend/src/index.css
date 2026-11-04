@@ -1,4 +1,6 @@
+/* Variables de diseño adaptables al modo claro y modo nocturno de Telegram */
 :root {
+  /* Telegram tokens o fallback claro */
   --tg-bg: var(--tg-theme-bg-color, #ffffff);
   --tg-text: var(--tg-theme-text-color, #111827);
   --tg-hint: var(--tg-theme-hint-color, #6b7280);
@@ -7,6 +9,27 @@
   --tg-button-text: var(--tg-theme-button-text-color, #ffffff);
   --tg-secondary-bg: var(--tg-theme-secondary-bg-color, #f3f4f6);
 
+  /* Tokens semánticos de la aplicación */
+  --app-bg: var(--tg-bg);
+  --app-secondary-bg: var(--tg-secondary-bg);
+  --card-bg: var(--tg-theme-section-bg-color, #ffffff);
+  --card-border: var(--tg-theme-section-separator-color, #e5e7eb);
+  --text-main: var(--tg-text);
+  --text-muted: var(--tg-hint);
+  --nav-bg: var(--tg-theme-section-bg-color, #ffffff);
+  --nav-border: var(--tg-theme-section-separator-color, #e5e7eb);
+  --nav-inactive: #9ca3af;
+  --nav-active: var(--tg-button, #2563eb);
+
+  /* Inputs & Pills */
+  --input-bg: var(--tg-secondary-bg, #f9fafb);
+  --input-border: var(--card-border, #d1d5db);
+  --tab-pills-bg: var(--tg-secondary-bg, #f3f4f6);
+  --tab-pill-active-bg: var(--card-bg, #ffffff);
+  --tab-pill-text: var(--text-muted);
+  --tab-pill-active-text: var(--text-main);
+
+  /* Colores de estado (claros) */
   --color-green: #15803d;
   --color-green-bg: #dcfce7;
   --color-amber: #b45309;
@@ -15,6 +38,66 @@
   --color-red-bg: #fee2e2;
   --color-blue: #1d4ed8;
   --color-blue-bg: #dbeafe;
+
+  /* Banners informativos */
+  --info-box-bg: #eff6ff;
+  --info-box-border: #bfdbfe;
+  --info-box-text: #1e40af;
+
+  --alert-box-bg: #fffbeb;
+  --alert-box-border: #fde68a;
+  --alert-box-text: #92400e;
+
+  /* Shimmer */
+  --skeleton-base: #f0f0f0;
+  --skeleton-highlight: #e0e0e0;
+}
+
+/* Modo oscuro detectado vía Telegram WebApp class o media query del sistema */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-green: #4ade80;
+    --color-green-bg: rgba(34, 197, 94, 0.16);
+    --color-amber: #fbbf24;
+    --color-amber-bg: rgba(245, 158, 11, 0.16);
+    --color-red: #f87171;
+    --color-red-bg: rgba(239, 68, 68, 0.16);
+    --color-blue: #60a5fa;
+    --color-blue-bg: rgba(59, 130, 246, 0.16);
+
+    --info-box-bg: rgba(37, 99, 235, 0.14);
+    --info-box-border: rgba(59, 130, 246, 0.3);
+    --info-box-text: #93c5fd;
+
+    --alert-box-bg: rgba(217, 119, 6, 0.14);
+    --alert-box-border: rgba(245, 158, 11, 0.3);
+    --alert-box-text: #fcd34d;
+
+    --skeleton-base: #242f3d;
+    --skeleton-highlight: #2b394a;
+  }
+}
+
+html.dark, .dark {
+  --color-green: #4ade80;
+  --color-green-bg: rgba(34, 197, 94, 0.16);
+  --color-amber: #fbbf24;
+  --color-amber-bg: rgba(245, 158, 11, 0.16);
+  --color-red: #f87171;
+  --color-red-bg: rgba(239, 68, 68, 0.16);
+  --color-blue: #60a5fa;
+  --color-blue-bg: rgba(59, 130, 246, 0.16);
+
+  --info-box-bg: rgba(37, 99, 235, 0.14);
+  --info-box-border: rgba(59, 130, 246, 0.3);
+  --info-box-text: #93c5fd;
+
+  --alert-box-bg: rgba(217, 119, 6, 0.14);
+  --alert-box-border: rgba(245, 158, 11, 0.3);
+  --alert-box-text: #fcd34d;
+
+  --skeleton-base: #242f3d;
+  --skeleton-highlight: #2b394a;
 }
 
 * {
@@ -41,6 +124,7 @@ body {
   margin: 0 auto;
   min-height: 100vh;
   background-color: var(--tg-bg);
+  color: var(--tg-text);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -55,14 +139,14 @@ body {
   transform: translateX(-50%);
   width: 100%;
   max-width: 440px;
-  background-color: #ffffff;
-  border-top: 1px solid #e5e7eb;
+  background-color: var(--card-bg);
+  border-top: 1px solid var(--card-border);
   display: flex;
   justify-content: space-around;
   align-items: center;
   height: 64px;
   z-index: 100;
-  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.08);
 }
 
 .nav-tab {
@@ -74,7 +158,7 @@ body {
   height: 100%;
   background: none;
   border: none;
-  color: #9ca3af;
+  color: var(--text-muted);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
@@ -83,7 +167,7 @@ body {
 }
 
 .nav-tab.active {
-  color: #1d4ed8;
+  color: var(--nav-active);
 }
 
 .nav-tab svg {
@@ -94,16 +178,18 @@ body {
 
 /* Tarjetas */
 .card {
-  background-color: #ffffff;
+  background-color: var(--card-bg);
   border-radius: 12px;
   padding: 14px 16px;
-  border: 1px solid #e5e7eb;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+  border: 1px solid var(--card-border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  color: var(--tg-text);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .card-title {
   font-size: 13px;
-  color: #6b7280;
+  color: var(--text-muted);
   margin-bottom: 4px;
   font-weight: 500;
 }
@@ -111,7 +197,7 @@ body {
 .card-value {
   font-size: 22px;
   font-weight: 700;
-  color: #111827;
+  color: var(--tg-text);
 }
 
 /* Badges */
@@ -150,33 +236,35 @@ body {
   width: 100%;
   height: 42px;
   border-radius: 10px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--card-border);
   padding: 0 14px 0 38px;
   font-size: 14px;
-  background-color: #f9fafb;
+  background-color: var(--input-bg);
+  color: var(--tg-text);
   outline: none;
+  transition: border-color 0.15s ease;
 }
 
 .input-search:focus {
-  border-color: #3b82f6;
-  background-color: #ffffff;
+  border-color: var(--tg-button, #3b82f6);
+  background-color: var(--card-bg);
 }
 
 .select-filter {
   height: 36px;
   border-radius: 8px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--card-border);
   padding: 0 10px;
   font-size: 13px;
-  background-color: #ffffff;
-  color: #374151;
+  background-color: var(--card-bg);
+  color: var(--tg-text);
   outline: none;
 }
 
 /* Pestañas de periodo (Hoy / Semana / Mes) */
 .tab-pills {
   display: flex;
-  background-color: #f3f4f6;
+  background-color: var(--tab-pills-bg);
   padding: 4px;
   border-radius: 10px;
   gap: 4px;
@@ -191,15 +279,15 @@ body {
   border-radius: 7px;
   border: none;
   background: none;
-  color: #4b5563;
+  color: var(--tab-pill-text);
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .tab-pill.active {
-  background-color: #ffffff;
-  color: #111827;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  background-color: var(--tab-pill-active-bg);
+  color: var(--tab-pill-active-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 
 /* Animaciones Skeleton */
@@ -213,8 +301,31 @@ body {
 }
 
 .skeleton {
-  background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+  background: linear-gradient(90deg, var(--skeleton-base) 25%, var(--skeleton-highlight) 50%, var(--skeleton-base) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
   border-radius: 6px;
+}
+
+/* Helper classes temáticas */
+.theme-info-box {
+  background-color: var(--info-box-bg);
+  border: 1px solid var(--info-box-border);
+  color: var(--info-box-text);
+}
+
+.theme-alert-box {
+  background-color: var(--alert-box-bg);
+  border: 1px solid var(--alert-box-border);
+  color: var(--alert-box-text);
+}
+
+.theme-card-item {
+  background-color: var(--card-bg);
+  border: 1px solid var(--card-border);
+  color: var(--tg-text);
+}
+
+.theme-text-muted {
+  color: var(--text-muted);
 }

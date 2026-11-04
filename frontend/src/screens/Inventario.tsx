@@ -98,7 +98,7 @@ export const InventarioScreen: React.FC<InventarioScreenProps> = () => {
             gap: 6,
             background: 'none',
             border: 'none',
-            color: '#2563eb',
+            color: 'var(--tg-button, #2563eb)',
             fontSize: 14,
             fontWeight: 500,
             cursor: 'pointer',
@@ -114,10 +114,10 @@ export const InventarioScreen: React.FC<InventarioScreenProps> = () => {
             <span className={`badge badge-${detailData.status === 'agotado' ? 'red' : detailData.status === 'bajo' ? 'amber' : 'green'}`}>
               {detailData.display_status}
             </span>
-            <span style={{ fontSize: 13, color: '#6b7280' }}>{detailData.category}</span>
+            <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{detailData.category}</span>
           </div>
-          <h1 style={{ fontSize: 22, fontWeight: 700, color: '#111827' }}>{detailData.name}</h1>
-          <p style={{ fontSize: 14, color: '#6b7280' }}>Presentación: {detailData.presentation}</p>
+          <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--tg-text)' }}>{detailData.name}</h1>
+          <p style={{ fontSize: 14, color: 'var(--text-muted)' }}>Presentación: {detailData.presentation}</p>
         </div>
 
         {/* Alerta de reposición si aplica */}
@@ -127,15 +127,15 @@ export const InventarioScreen: React.FC<InventarioScreenProps> = () => {
               display: 'flex',
               alignItems: 'flex-start',
               gap: 10,
-              backgroundColor: '#fffbeb',
+              backgroundColor: 'var(--alert-box-bg)',
               border: '1px solid #fde68a',
               borderRadius: 10,
               padding: 14,
               marginBottom: 18,
             }}
           >
-            <AlertTriangle size={18} color="#d97706" style={{ flexShrink: 0, marginTop: 2 }} />
-            <span style={{ fontSize: 13, color: '#92400e', lineHeight: 1.4 }}>
+            <AlertTriangle size={18} color='var(--color-amber)' style={{ flexShrink: 0, marginTop: 2 }} />
+            <span style={{ fontSize: 13, color: 'var(--alert-box-text)', lineHeight: 1.4 }}>
               {detailData.reponer_msg}
             </span>
           </div>
@@ -145,26 +145,26 @@ export const InventarioScreen: React.FC<InventarioScreenProps> = () => {
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 20 }}>
           <div className="card">
             <div className="card-title">Existencias actuales</div>
-            <div className="card-value" style={{ color: detailData.current_stock === 0 ? '#b91c1c' : '#111827' }}>
+            <div className="card-value" style={{ color: detailData.current_stock === 0 ? 'var(--color-red)' : 'var(--tg-text)' }}>
               {detailData.current_stock}
             </div>
-            <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
               Mínimo definido: {detailData.min_stock}
             </div>
           </div>
 
           <div className="card">
             <div className="card-title">Precio de venta</div>
-            <div className="card-value" style={{ color: '#15803d' }}>
+            <div className="card-value" style={{ color: 'var(--color-green)' }}>
               {detailData.formatted_price}
             </div>
-            <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
               Costo: {detailData.formatted_cost}
             </div>
           </div>
         </div>
 
-        <div style={{ backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 10, padding: 14, fontSize: 13, color: '#6b7280' }}>
+        <div style={{ backgroundColor: 'var(--app-secondary-bg)', border: '1px solid #e5e7eb', borderRadius: 10, padding: 14, fontSize: 13, color: 'var(--text-muted)' }}>
           Para registrar entradas de mercancía o ajustes de inventario de este producto, use el bot de Telegram con la opción <strong>Inventario 📦</strong>.
         </div>
       </div>
@@ -173,7 +173,7 @@ export const InventarioScreen: React.FC<InventarioScreenProps> = () => {
 
   return (
     <div style={{ padding: 16 }}>
-      <h1 style={{ fontSize: 20, fontWeight: 700, color: '#111827', marginBottom: 14 }}>
+      <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--tg-text)', marginBottom: 14 }}>
         Inventario ({data?.total_count || 0})
       </h1>
 
@@ -187,7 +187,7 @@ export const InventarioScreen: React.FC<InventarioScreenProps> = () => {
       >
         <Search
           size={18}
-          color="#9ca3af"
+          color='var(--text-muted)'
           style={{ position: 'absolute', left: 12, top: 12 }}
         />
         <input
@@ -234,7 +234,7 @@ export const InventarioScreen: React.FC<InventarioScreenProps> = () => {
       ) : error ? (
         <ErrorView message={error} onRetry={loadProducts} />
       ) : data?.products.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '40px 16px', color: '#6b7280' }}>
+        <div style={{ textAlign: 'center', padding: '40px 16px', color: 'var(--text-muted)' }}>
           No se encontraron productos con los filtros seleccionados.
         </div>
       ) : (
@@ -250,31 +250,31 @@ export const InventarioScreen: React.FC<InventarioScreenProps> = () => {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '12px 14px',
-                  backgroundColor: '#ffffff',
+                  backgroundColor: 'var(--card-bg)',
                   border: '1px solid #e5e7eb',
                   borderRadius: 10,
                   cursor: 'pointer',
                 }}
               >
                 <div style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--tg-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {p.name}
                   </div>
-                  <div style={{ fontSize: 13, color: '#6b7280', marginTop: 2 }}>
-                    {p.presentation} · <span style={{ fontWeight: 600, color: '#111827' }}>{p.formatted_price}</span>
+                  <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
+                    {p.presentation} · <span style={{ fontWeight: 600, color: 'var(--tg-text)' }}>{p.formatted_price}</span>
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: p.current_stock === 0 ? '#b91c1c' : '#111827' }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: p.current_stock === 0 ? 'var(--color-red)' : 'var(--tg-text)' }}>
                       {p.current_stock} und
                     </div>
                     <span className={`badge badge-${badgeType}`} style={{ marginTop: 2 }}>
                       {p.display_status}
                     </span>
                   </div>
-                  <ChevronRight size={18} color="#9ca3af" />
+                  <ChevronRight size={18} color='var(--text-muted)' />
                 </div>
               </div>
             );

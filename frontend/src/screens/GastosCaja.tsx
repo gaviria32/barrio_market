@@ -85,7 +85,7 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
             gap: 6,
             background: 'none',
             border: 'none',
-            color: '#2563eb',
+            color: 'var(--tg-button, #2563eb)',
             fontSize: 14,
             fontWeight: 500,
             cursor: 'pointer',
@@ -97,30 +97,30 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
         </button>
 
         <div style={{ marginBottom: 16 }}>
-          <h1 style={{ fontSize: 20, fontWeight: 700, color: '#111827' }}>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--tg-text)' }}>
             Entradas reales de caja
           </h1>
-          <p style={{ fontSize: 13, color: '#6b7280' }}>{entradasData.date_formatted}</p>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>{entradasData.date_formatted}</p>
         </div>
 
         <div className="card" style={{ marginBottom: 18 }}>
           <div className="card-title">Total dinero recibido</div>
-          <div className="card-value" style={{ color: '#15803d', fontSize: 26 }}>
+          <div className="card-value" style={{ color: 'var(--color-green)', fontSize: 26 }}>
             {entradasData.formatted_total_recibido}
           </div>
-          <div style={{ display: 'flex', gap: 16, marginTop: 8, fontSize: 13, color: '#4b5563' }}>
+          <div style={{ display: 'flex', gap: 16, marginTop: 8, fontSize: 13, color: 'var(--text-muted)' }}>
             <span>Por ventas: {entradasData.formatted_por_ventas}</span>
             <span>Por abonos: {entradasData.formatted_por_abonos}</span>
           </div>
         </div>
 
         <div>
-          <h3 style={{ fontSize: 15, fontWeight: 600, color: '#374151', marginBottom: 10 }}>
+          <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--tg-text)', marginBottom: 10 }}>
             Movimientos ({entradasData.items.length})
           </h3>
 
           {entradasData.items.length === 0 ? (
-            <p style={{ fontSize: 13, color: '#6b7280' }}>No se han registrado entradas de dinero hoy.</p>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No se han registrado entradas de dinero hoy.</p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {entradasData.items.map((m) => (
@@ -131,7 +131,7 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     padding: '12px 14px',
-                    backgroundColor: '#ffffff',
+                    backgroundColor: 'var(--card-bg)',
                     border: '1px solid #e5e7eb',
                     borderRadius: 10,
                   }}
@@ -148,20 +148,20 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
                         justifyContent: 'center',
                       }}
                     >
-                      <ArrowDownLeft size={18} color="#15803d" />
+                      <ArrowDownLeft size={18} color='var(--color-green)' />
                     </div>
                     <div>
-                      <div style={{ fontSize: 14, fontWeight: 600, color: '#111827' }}>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--tg-text)' }}>
                         {m.concept}
                       </div>
-                      <div style={{ fontSize: 12, color: '#9ca3af' }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                         {m.formatted_time} · {m.payment_method}
                       </div>
                     </div>
                   </div>
 
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: '#15803d' }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--color-green)' }}>
                       +{m.formatted_amount}
                     </div>
                     <span className="badge badge-green" style={{ marginTop: 2 }}>
@@ -189,7 +189,7 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
             gap: 6,
             background: 'none',
             border: 'none',
-            color: '#2563eb',
+            color: 'var(--tg-button, #2563eb)',
             fontSize: 14,
             fontWeight: 500,
             cursor: 'pointer',
@@ -202,8 +202,8 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
       )}
 
       <div style={{ marginBottom: 16 }}>
-        <h1 style={{ fontSize: 20, fontWeight: 700, color: '#111827' }}>Gastos y Caja del día</h1>
-        <p style={{ fontSize: 13, color: '#6b7280' }}>{data?.date_formatted}</p>
+        <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--tg-text)' }}>Gastos y Caja del día</h1>
+        <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>{data?.date_formatted}</p>
       </div>
 
       {loading ? (
@@ -217,21 +217,21 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <div>
                 <div className="card-title">Dinero recibido hoy</div>
-                <div className="card-value" style={{ color: '#15803d', fontSize: 26 }}>
+                <div className="card-value" style={{ color: 'var(--color-green)', fontSize: 26 }}>
                   {data.dinero_recibido.formatted_total_recibido}
                 </div>
               </div>
-              <DollarSign size={24} color="#15803d" />
+              <DollarSign size={24} color='var(--color-green)' />
             </div>
 
-            <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #f3f4f6', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, color: '#4b5563' }}>
+            <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #f3f4f6', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, color: 'var(--text-muted)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span>Entradas por ventas (contado):</span>
                 <strong>{data.dinero_recibido.formatted_entradas_ventas}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span>Entradas por abonos a fiados:</span>
-                <strong style={{ color: '#15803d' }}>{data.dinero_recibido.formatted_entradas_abonos}</strong>
+                <strong style={{ color: 'var(--color-green)' }}>{data.dinero_recibido.formatted_entradas_abonos}</strong>
               </div>
             </div>
 
@@ -248,7 +248,7 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
                 backgroundColor: '#f0fdf4',
                 border: '1px solid #bbf7d0',
                 borderRadius: 8,
-                color: '#15803d',
+                color: 'var(--color-green)',
                 fontSize: 13,
                 fontWeight: 600,
                 cursor: 'pointer',
@@ -262,10 +262,10 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
           {/* Bloque Gastos Pagados */}
           <div className="card" style={{ marginBottom: 18 }}>
             <div className="card-title">Gastos pagados hoy</div>
-            <div className="card-value" style={{ color: '#b91c1c', fontSize: 26 }}>
+            <div className="card-value" style={{ color: 'var(--color-red)', fontSize: 26 }}>
               {data.gastos_pagados.formatted_total_gastos}
             </div>
-            <div style={{ display: 'flex', gap: 16, marginTop: 6, fontSize: 12, color: '#6b7280' }}>
+            <div style={{ display: 'flex', gap: 16, marginTop: 6, fontSize: 12, color: 'var(--text-muted)' }}>
               <span>Efectivo: ${data.gastos_pagados.gastos_efectivo.toLocaleString('es-CO')}</span>
               <span>Transferencia: ${data.gastos_pagados.gastos_transferencia.toLocaleString('es-CO')}</span>
             </div>
@@ -273,12 +273,12 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
 
           {/* Lista de gastos del día */}
           <div>
-            <h3 style={{ fontSize: 15, fontWeight: 600, color: '#374151', marginBottom: 10 }}>
+            <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--tg-text)', marginBottom: 10 }}>
               Detalle de gastos ({data.gastos_pagados.items.length})
             </h3>
 
             {data.gastos_pagados.items.length === 0 ? (
-              <p style={{ fontSize: 13, color: '#6b7280' }}>No se han registrado gastos hoy.</p>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No se han registrado gastos hoy.</p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {data.gastos_pagados.items.map((g) => (
@@ -289,25 +289,25 @@ export const GastosCajaScreen: React.FC<GastosCajaScreenProps> = ({ onBackToMas 
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       padding: '12px 14px',
-                      backgroundColor: '#ffffff',
+                      backgroundColor: 'var(--card-bg)',
                       border: '1px solid #e5e7eb',
                       borderRadius: 10,
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: 14, fontWeight: 600, color: '#111827' }}>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--tg-text)' }}>
                         {g.concept}
                       </div>
-                      <div style={{ fontSize: 12, color: '#6b7280' }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                         {g.category} · {g.payment_method} · {g.formatted_time}
                       </div>
                       {g.description && (
-                        <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
                           {g.description}
                         </div>
                       )}
                     </div>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: '#b91c1c' }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--color-red)' }}>
                       -{g.formatted_amount}
                     </div>
                   </div>

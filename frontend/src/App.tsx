@@ -32,7 +32,7 @@ export function App() {
           minHeight: '100vh',
           padding: 24,
           textAlign: 'center',
-          backgroundColor: '#f3f4f6',
+          backgroundColor: 'var(--app-secondary-bg)',
           fontFamily: 'sans-serif',
         }}
       >
@@ -41,22 +41,22 @@ export function App() {
             width: 64,
             height: 64,
             borderRadius: '50%',
-            backgroundColor: '#2563eb',
+            backgroundColor: 'var(--tg-button, #2563eb)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             marginBottom: 20,
           }}
         >
-          <Send size={32} color="#ffffff" style={{ marginLeft: -2 }} />
+          <Send size={32} color='var(--card-bg)' style={{ marginLeft: -2 }} />
         </div>
-        <h1 style={{ fontSize: 20, fontWeight: 700, color: '#111827', marginBottom: 8 }}>
+        <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--tg-text)', marginBottom: 8 }}>
           Abrir desde Telegram
         </h1>
-        <p style={{ fontSize: 14, color: '#6b7280', maxWidth: 320, lineHeight: 1.5 }}>
+        <p style={{ fontSize: 14, color: 'var(--text-muted)', maxWidth: 320, lineHeight: 1.5 }}>
           Este panel visual de <strong>BarrioMarket</strong> está diseñado exclusivamente para ejecutarse dentro de Telegram.
         </p>
-        <p style={{ fontSize: 13, color: '#9ca3af', marginTop: 12 }}>
+        <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 12 }}>
           Por favor inicie una conversación con el bot de su tienda y presione el botón <em>Abrir panel visual</em>.
         </p>
       </div>
