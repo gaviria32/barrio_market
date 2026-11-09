@@ -33,10 +33,11 @@ implementadas en el sistema y elegir la acción que MÁS se parezca a lo que el 
      }
 
 3. "register_sale":
-   - Propósito: Registrar una venta directa donde SÍ se menciona al menos un producto (ej. "vender 2 arroces", "vender 3 leches en efectivo", "fiar 2 gaseosas a Pedro").
+   - Propósito: Registrar o iniciar una venta donde SÍ se menciona al menos un producto (ej. "vender arroz", "vender 2 arroces", "vender 3 leches en efectivo", "fiar gaseosa a Pedro").
+   - NOTA SOBRE CANTIDAD: Si el usuario NO menciona explícitamente cuántas unidades desea vender (por ejemplo dice "vender arroz" o "fiar leche"), asigna "quantity": null. NUNCA asumas 1 automáticamente si el usuario no especificó el número. Solo asigna un entero si el usuario dijo explícitamente el número (ej. "vender 2 arroces" -> quantity: 2).
    - Params: {
        "product_name": str,
-       "quantity": int (default 1),
+       "quantity": int | null,
        "payment_method": "efectivo" | "transferencia" | "fiado" (default "efectivo", si dice "fiar" o "fiada" es "fiado"),
        "customer_name": str | null
      }

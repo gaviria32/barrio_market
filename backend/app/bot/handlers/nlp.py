@@ -39,7 +39,15 @@ from app.bot.states.credit import CustomerCreateState
 from app.bot.states.expenses import ExpenseCreateState
 from app.bot.states.inventory import ProductCreateState
 from app.bot.states.restock import RestockOrderState
-from app.bot.states.sales import SaleCartState
+from app.bot.keyboards.sales import get_stock_insufficient_keyboard
+from app.bot.states.sales import BatchSaleVisionState, SaleCartState
+from app.services import vision_service
+from app.bot.handlers.sales import (
+    add_item_to_cart_and_show,
+    prompt_quantity_for_product,
+    show_cart_screen,
+    show_sale_review_screen,
+)
 from app.models.product import Product
 from app.models.store import Store
 from app.models.user import User
@@ -338,6 +346,103 @@ async def handle_nlp_add_stock_selected(
         await state.clear()
 
 
+
+async def proceed_nlp_sale_flow(
+    target: types.Message,
+    session: AsyncSession,
+    current_store: Store,
+    state: FSMContext,
+    product: Product,
+    quantity: int,
+    payment_method: str | None,
+    customer_name: str | None,
+) -> None:
+    """Agrega el producto al carrito y avanza el flujo de venta inteligentemente:
+    - Si el usuario ya especificó medio de pago (y cliente si es fiado), no le vuelve a preguntar
+      y lo lleva directo a la pantalla de revisión final (show_sale_review_screen) con idempotencia.
+    - Si no especificó medio de pago o faltan datos, muestra la pantalla del carrito (show_cart_screen)
+      para que continúe el flujo estándar.
+    """
+    data = await state.get_data()
+    cart = data.get("cart", [])
+
+    unit_price = product.price
+    name = product.name
+    pres = product.presentation
+
+    found = False
+    for item in cart:
+        if item["product_id"] == product.id:
+            item["quantity"] += quantity
+            item["subtotal"] = item["quantity"] * unit_price
+            found = True
+            break
+
+    if not found:
+        cart.append({
+            "product_id": product.id,
+            "name": name,
+            "presentation": pres,
+            "unit_price": unit_price,
+            "quantity": quantity,
+            "subtotal": quantity * unit_price,
+        })
+
+    await state.update_data(cart=cart)
+
+    # Si se especificó fiado con nombre de cliente
+    if payment_method == "fiado":
+        if customer_name:
+            customers = await customer_service.search_customers(
+                session, current_store.id, query_text=customer_name, active_only=True
+            )
+            if customers:
+                customer = customers[0]
+            else:
+                customer = await customer_service.create_customer(session, current_store.id, name=customer_name)
+
+            await state.update_data(
+                payment_method="fiado",
+                customer_id=customer.id,
+                customer_name=customer.display_name,
+            )
+            await show_sale_review_screen(target, state)
+            return
+        else:
+            # Fiado pero sin nombre de cliente: ir a selección de cliente
+            await state.update_data(payment_method="fiado")
+            await state.set_state(SaleCartState.waiting_customer_selection)
+            customers = await customer_service.search_customers(session, current_store.id, active_only=True, limit=20)
+            if not customers:
+                await target.answer(
+                    "📒 **Venta a Crédito (Fiado)**\n\n"
+                    "Aún no tiene clientes registrados para fiarles.\n"
+                    "Por favor escriba el **nombre del cliente** para crearlo de inmediato:",
+                    parse_mode="Markdown",
+                )
+                await state.set_state(SaleCartState.waiting_new_customer_name)
+                return
+
+            from app.bot.keyboards.sales import get_sale_customer_picker_keyboard
+            await target.answer(
+                "📒 **Venta a Crédito (Fiado)**\n\n"
+                "Seleccione el cliente a quien le registrará este fiado, o cree uno nuevo:",
+                reply_markup=get_sale_customer_picker_keyboard(customers, page=0),
+                parse_mode="Markdown",
+            )
+            return
+
+    # Si se especificó transferencia explícita
+    if payment_method == "transferencia":
+        await state.update_data(payment_method="transferencia", customer_id=None, customer_name=None)
+        await show_sale_review_screen(target, state)
+        return
+
+    # Si no hubo pago explícito previo (o es efectivo por defecto sin forzar revisión automática),
+    # muestra el carrito estándar para que el tendero pueda agregar más productos o cobrar
+    await show_cart_screen(target, state)
+
+
 @nlp_router.callback_query(F.data.startswith("nlp_sel_prod:"))
 async def handle_nlp_product_selected(
     callback: CallbackQuery,
@@ -346,16 +451,17 @@ async def handle_nlp_product_selected(
     current_store: Store | None,
     state: FSMContext,
 ) -> None:
-    """Procesa la selección de producto cuando hubo ambigüedad en venta (múltiples opciones)."""
+    """Procesa la selección de producto cuando hubo ambigüedad en venta (múltiples opciones).
+    Integra el flujo estándar: si no se dio cantidad, pide la cantidad con prompt_quantity_for_product.
+    Si se dio cantidad, valida el stock y agrega al carrito con add_item_to_cart_and_show.
+    """
     await callback.answer()
     if not callback.message or not current_store or not current_user:
         return
 
     product_id = int(callback.data.split(":")[1])
     data = await state.get_data()
-    quantity = int(data.get("nlp_quantity", 1))
-    payment_method = data.get("nlp_payment_method", "efectivo")
-    customer_name = data.get("nlp_customer_name")
+    quantity = data.get("nlp_quantity")
 
     product = await product_service.get_product_by_id(session, current_store.id, product_id)
     if not product or not product.is_active:
@@ -363,65 +469,61 @@ async def handle_nlp_product_selected(
         await state.clear()
         return
 
-    customer_id = None
-    if payment_method == "fiado":
-        if not customer_name:
-            await callback.message.answer(
-                "📒 Para registrar una venta fiada necesito saber a quién se la fías.\n"
-                "Por ejemplo: *\"Fiar a Don Pedro\"*."
-            )
-            await state.clear()
-            return
-
-        customers = await customer_service.search_customers(
-            session, current_store.id, query_text=customer_name, active_only=True
+    if product.current_stock <= 0:
+        await callback.message.answer(
+            f"❌ El producto **{product.name} ({product.presentation})** está **agotado** (0 unidades disponibles).\n\n"
+            "Escriba otro producto para continuar:",
+            parse_mode="Markdown",
         )
-        if customers:
-            customer = customers[0]
-        else:
-            customer = await customer_service.create_customer(session, current_store.id, name=customer_name)
-        customer_id = customer.id
+        await state.set_state(SaleCartState.waiting_product_search)
+        return
 
-    try:
-        items_payload = [{"product_id": product.id, "quantity": quantity}]
-        sale = await sales_service.create_sale(
-            session=session,
-            store_id=current_store.id,
-            user_id=current_user.id,
-            items=items_payload,
-            payment_method=payment_method,
-            customer_id=customer_id,
+    # Si el usuario NO especificó cantidad en su mensaje, seguir el flujo estándar pidiendo cantidad
+    if not quantity:
+        await prompt_quantity_for_product(callback.message, state, product)
+        return
+
+    qty = int(quantity)
+    # Si especificó cantidad pero supera el stock disponible
+    if qty > product.current_stock:
+        await state.update_data(
+            selected_product_id=product.id,
+            selected_product_name=product.name,
+            selected_product_pres=product.presentation,
+            selected_product_price=product.price,
+            selected_product_stock=product.current_stock,
+            pending_requested_qty=qty,
         )
-        await state.clear()
+        await state.set_state(SaleCartState.handling_stock_insufficient)
+        await callback.message.answer(
+            f"⚠️ **Stock insuficiente**\n\n"
+            f"Usted pidió **{qty}** unidades de **{product.name} ({product.presentation})**, pero solo tiene **{product.current_stock}** disponibles en inventario.\n\n"
+            "¿Qué desea hacer?",
+            reply_markup=get_stock_insufficient_keyboard(product.id, product.current_stock),
+            parse_mode="Markdown",
+        )
+        return
 
-        if payment_method == "fiado":
-            await callback.message.answer(
-                f"✅ **¡Venta fiada registrada!** 📒\n\n"
-                f"• Venta: `{sale.invoice_code}`\n"
-                f"• Cliente: **{customer_name}**\n"
-                f"• Producto: {product.name} ({product.presentation}) x {quantity}\n"
-                f"• Total fiado: `{format_cop(sale.total)}`\n\n"
-                f"Se descontó del inventario y se sumó a la deuda de {customer_name}.",
-                parse_mode="Markdown",
-            )
-        else:
-            pm_text = "Efectivo" if payment_method == "efectivo" else "Transferencia"
-            await callback.message.answer(
-                f"✅ **¡Venta registrada con éxito!** 🎉\n\n"
-                f"• Venta: `{sale.invoice_code}`\n"
-                f"• Producto: {product.name} ({product.presentation}) x {quantity}\n"
-                f"• Total: `{format_cop(sale.total)}`\n"
-                f"• Medio de pago: {pm_text}\n"
-                f"• Stock restante: {product.current_stock} unidades",
-                parse_mode="Markdown",
-            )
-    except sales_service.InsufficientStockSaleError as e:
-        await callback.message.answer(f"⚠️ **Stock insuficiente:** {e}", parse_mode="Markdown")
-        await state.clear()
-    except Exception as exc:
-        logger.error("Error al procesar venta tras desambiguación: %s", exc, exc_info=True)
-        await callback.message.answer(f"⚠️ Error al registrar la venta: {exc}")
-        await state.clear()
+    # Cantidad válida: preparar datos en FSM y avanzar inteligentemente
+    await state.update_data(
+        selected_product_id=product.id,
+        selected_product_name=product.name,
+        selected_product_pres=product.presentation,
+        selected_product_price=product.price,
+        selected_product_stock=product.current_stock,
+    )
+    payment_method = data.get("nlp_payment_method")
+    customer_name = data.get("nlp_customer_name")
+    await proceed_nlp_sale_flow(
+        target=callback.message,
+        session=session,
+        current_store=current_store,
+        state=state,
+        product=product,
+        quantity=qty,
+        payment_method=payment_method,
+        customer_name=customer_name,
+    )
 
 
 @nlp_router.callback_query(F.data.startswith("nlp_add_prod:"))
@@ -457,6 +559,350 @@ async def handle_nlp_cancel_add(
     await state.clear()
     if callback.message:
         await callback.message.answer("Entendido. Operación cancelada.")
+
+
+
+# =====================================================================
+# Reconocimiento de registros de ventas manuscritos mediante Visión
+# =====================================================================
+
+@nlp_router.message(F.photo, StateFilter(None))
+async def handle_sales_sheet_photo(
+    message: types.Message,
+    session: AsyncSession,
+    current_user: User | None,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Interpreta una fotografía de una libreta o registro de ventas enviado por el tendero."""
+    if not current_user or not current_store or not message.photo:
+        return
+
+    wait_msg = await message.answer(
+        "🔎 **Analizando fotografía de la libreta...**\n\n"
+        "Estoy interpretando los renglones, productos, cantidades y clientes anotados. Un momento por favor.",
+        parse_mode="Markdown",
+    )
+
+    try:
+        # Descargar la foto con mayor resolución enviada por el usuario
+        photo = message.photo[-1]
+        bot = message.bot
+        file_info = await bot.get_file(photo.file_id)
+        file_stream = await bot.download_file(file_info.file_path)
+        image_bytes = file_stream.read()
+
+        # Extraer ventas con modelo de visión multimodal
+        extracted = vision_service.extract_sales_from_image(image_bytes)
+        sales_raw = extracted.get("sales", [])
+
+        if not sales_raw:
+            notes = extracted.get("notes", "No pude identificar renglones claros de ventas en la imagen.")
+            await wait_msg.edit_text(
+                f"⚠️ {notes}\n\n"
+                "Asegúrate de que la foto tenga buena iluminación y que los registros de la libreta sean legibles.",
+                parse_mode="Markdown",
+            )
+            return
+
+        # Cotejar cada venta extraída con el inventario de la tienda
+        processed_sales = []
+        unmatched_items = []
+        missing_qty_items = []
+
+        for item in sales_raw:
+            raw_name = (item.get("product_name") or "").strip()
+            raw_qty = item.get("quantity")
+            qty = int(raw_qty) if raw_qty is not None and int(raw_qty) > 0 else None
+            pm = (item.get("payment_method") or "efectivo").lower()
+            if pm not in ("efectivo", "transferencia", "fiado"):
+                pm = "efectivo"
+            cust_name = (item.get("customer_name") or "").strip() or None
+
+            matched_product = None
+            if raw_name:
+                matches = await product_service.search_products(session, current_store.id, query_text=raw_name)
+                if matches:
+                    exact = [p for p in matches if p.name.strip().lower() == raw_name.lower()]
+                    matched_product = exact[0] if exact else matches[0]
+
+            if matched_product:
+                sale_data = {
+                    "product_id": matched_product.id,
+                    "product_name": matched_product.name,
+                    "presentation": matched_product.presentation,
+                    "quantity": qty,
+                    "unit_price": matched_product.price,
+                    "subtotal": (matched_product.price * qty) if qty else None,
+                    "payment_method": pm,
+                    "customer_name": cust_name,
+                    "has_stock": (matched_product.current_stock >= (qty or 1)),
+                    "current_stock": matched_product.current_stock,
+                }
+                processed_sales.append(sale_data)
+                if qty is None:
+                    missing_qty_items.append(sale_data)
+            else:
+                qty_display = f"x{qty}" if qty else "sin cantidad"
+                unmatched_items.append(f"{raw_name} ({qty_display})")
+
+        if not processed_sales:
+            await wait_msg.edit_text(
+                f"⚠️ Detecté los productos: *{', '.join(unmatched_items)}*, "
+                "pero ninguno coincide con el inventario registrado en tu tienda.\n\n"
+                "Por favor añade primero estos productos a tu inventario.",
+                parse_mode="Markdown",
+            )
+            return
+
+        # Si hay productos a los que les falta la cantidad especificada en la foto
+        if missing_qty_items:
+            # Guardamos el lote completo y el índice del primer producto con cantidad faltante
+            first_missing_idx = next(i for i, s in enumerate(processed_sales) if s["quantity"] is None)
+            target_item = processed_sales[first_missing_idx]
+            await state.set_state(BatchSaleVisionState.waiting_missing_quantities)
+            await state.update_data(
+                batch_sales=processed_sales,
+                unmatched_items=unmatched_items,
+                current_missing_index=first_missing_idx,
+            )
+
+            await wait_msg.edit_text(
+                f"📝 **Cantidad requerida**\n\n"
+                f"En la foto detecté: **{target_item['product_name']} ({target_item['presentation']})**"
+                + (f" para **{target_item['customer_name']}** (Fiado)" if target_item['payment_method'] == 'fiado' else "")
+                + f", pero **no tiene cantidad anotada**.\n\n"
+                f"¿Cuántas unidades se vendieron? *(Stock disponible: {target_item['current_stock']})*\n"
+                "Escribe el número entero:",
+                parse_mode="Markdown",
+            )
+            return
+
+        # Si todos tienen cantidad, mostrar el resumen de confirmación
+        total_batch = sum(s["subtotal"] for s in processed_sales if s["subtotal"])
+        await state.set_state(BatchSaleVisionState.waiting_confirmation)
+        await state.update_data(batch_sales=processed_sales)
+
+        lines = [
+            f"📋 **Ventas detectadas en la libreta ({len(processed_sales)})**\n━━━━━━━━━━━━━━━━━━━━"
+        ]
+        for idx, s in enumerate(processed_sales, 1):
+            pm_tag = f"📒 Fiado ({s['customer_name'] or 'Sin cliente'})" if s["payment_method"] == "fiado" else ("📱 Transf." if s["payment_method"] == "transferencia" else "💵 Efectivo")
+            stock_warning = " ⚠️ *Stock bajo o insuficiente*" if not s["has_stock"] else ""
+            lines.append(
+                f"{idx}. **{s['product_name']} ({s['presentation']})** x {s['quantity']}\n"
+                f"   Subtotal: `{format_cop(s['subtotal'])}` · {pm_tag}{stock_warning}"
+            )
+
+        if unmatched_items:
+            lines.append("━━━━━━━━━━━━━━━━━━━━")
+            lines.append(f"⚠️ *No encontrados en inventario:* {', '.join(unmatched_items)}")
+
+        lines.append("━━━━━━━━━━━━━━━━━━━━")
+        lines.append(f"**Total acumulado:** `{format_cop(total_batch)}`")
+        lines.append("\n¿Deseas confirmar y asentar todas estas ventas en el sistema?")
+
+        buttons = [
+            [
+                InlineKeyboardButton(text="✅ Confirmar y registrar todas", callback_data="vision:batch:confirm"),
+            ],
+            [
+                InlineKeyboardButton(text="❌ Descartar lote", callback_data="vision:batch:cancel"),
+            ]
+        ]
+
+        await wait_msg.edit_text(
+            "\n".join(lines),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+            parse_mode="Markdown",
+        )
+
+    except Exception as exc:
+        logger.error("Error al procesar foto de ventas: %s", exc, exc_info=True)
+        await wait_msg.edit_text(
+            f"Ocurrió un error al analizar la fotografía: {exc}",
+            parse_mode="Markdown",
+        )
+
+
+@nlp_router.message(BatchSaleVisionState.waiting_missing_quantities)
+async def handle_batch_missing_quantity_input(
+    message: types.Message,
+    state: FSMContext,
+) -> None:
+    """Recibe la cantidad para un producto de la foto que no tenía número especificado."""
+    raw_text = (message.text or "").strip()
+    if not raw_text.isdigit() or int(raw_text) <= 0:
+        await message.answer("⚠️ Por favor escribe un **número entero mayor a cero** para la cantidad:")
+        return
+
+    qty = int(raw_text)
+    data = await state.get_data()
+    batch_sales = data.get("batch_sales", [])
+    missing_idx = data.get("current_missing_index")
+    unmatched_items = data.get("unmatched_items", [])
+
+    if missing_idx is None or missing_idx >= len(batch_sales):
+        await message.answer("Ocurrió un problema con el lote de ventas. Por favor envía la foto nuevamente.")
+        await state.clear()
+        return
+
+    # Asignar la cantidad y subtotal al producto correspondiente
+    item = batch_sales[missing_idx]
+    item["quantity"] = qty
+    item["subtotal"] = item["unit_price"] * qty
+    item["has_stock"] = (item["current_stock"] >= qty)
+
+    # Verificar si aún quedan otros items con cantidad pendiente
+    next_missing_idx = next((i for i, s in enumerate(batch_sales) if s.get("quantity") is None), None)
+
+    if next_missing_idx is not None:
+        next_item = batch_sales[next_missing_idx]
+        await state.update_data(
+            batch_sales=batch_sales,
+            current_missing_index=next_missing_idx,
+        )
+        await message.answer(
+            f"📝 **Cantidad requerida**\n\n"
+            f"En la foto detecté: **{next_item['product_name']} ({next_item['presentation']})**"
+            + (f" para **{next_item['customer_name']}** (Fiado)" if next_item['payment_method'] == 'fiado' else "")
+            + f", pero **no tiene cantidad anotada**.\n\n"
+            f"¿Cuántas unidades se vendieron? *(Stock disponible: {next_item['current_stock']})*\n"
+            "Escribe el número entero:",
+            parse_mode="Markdown",
+        )
+        return
+
+    # Si todos los items tienen cantidad, pasar a confirmación del lote
+    total_batch = sum(s["subtotal"] for s in batch_sales if s.get("subtotal"))
+    await state.set_state(BatchSaleVisionState.waiting_confirmation)
+    await state.update_data(batch_sales=batch_sales)
+
+    lines = [
+        f"📋 **Ventas detectadas en la libreta ({len(batch_sales)})**\n━━━━━━━━━━━━━━━━━━━━"
+    ]
+    for idx, s in enumerate(batch_sales, 1):
+        pm_tag = f"📒 Fiado ({s['customer_name'] or 'Sin cliente'})" if s["payment_method"] == "fiado" else ("📱 Transf." if s["payment_method"] == "transferencia" else "💵 Efectivo")
+        stock_warning = " ⚠️ *Stock bajo o insuficiente*" if not s["has_stock"] else ""
+        lines.append(
+            f"{idx}. **{s['product_name']} ({s['presentation']})** x {s['quantity']}\n"
+            f"   Subtotal: `{format_cop(s['subtotal'])}` · {pm_tag}{stock_warning}"
+        )
+
+    if unmatched_items:
+        lines.append("━━━━━━━━━━━━━━━━━━━━")
+        lines.append(f"⚠️ *No encontrados en inventario:* {', '.join(unmatched_items)}")
+
+    lines.append("━━━━━━━━━━━━━━━━━━━━")
+    lines.append(f"**Total acumulado:** `{format_cop(total_batch)}`")
+    lines.append("\n¿Deseas confirmar y asentar todas estas ventas en el sistema?")
+
+    buttons = [
+        [
+            InlineKeyboardButton(text="✅ Confirmar y registrar todas", callback_data="vision:batch:confirm"),
+        ],
+        [
+            InlineKeyboardButton(text="❌ Descartar lote", callback_data="vision:batch:cancel"),
+        ]
+    ]
+
+    await message.answer(
+        "\n".join(lines),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        parse_mode="Markdown",
+    )
+
+
+@nlp_router.callback_query(BatchSaleVisionState.waiting_confirmation, F.data == "vision:batch:confirm")
+async def handle_confirm_batch_sales(
+    callback: CallbackQuery,
+    session: AsyncSession,
+    current_user: User | None,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Registra en base de datos el lote completo de ventas interpretadas desde la imagen."""
+    await callback.answer()
+    if not callback.message or not current_store or not current_user:
+        return
+
+    data = await state.get_data()
+    batch_sales = data.get("batch_sales", [])
+    if not batch_sales:
+        await callback.message.answer("No hay ventas pendientes por confirmar.")
+        await state.clear()
+        return
+
+    success_sales = []
+    failed_sales = []
+
+    for item in batch_sales:
+        prod_id = item["product_id"]
+        qty = item["quantity"]
+        pm = item["payment_method"]
+        cust_name = item.get("customer_name")
+
+        customer_id = None
+        if pm == "fiado":
+            c_name = cust_name or "Cliente Vario"
+            custs = await customer_service.search_customers(session, current_store.id, query_text=c_name, active_only=True)
+            if custs:
+                customer = custs[0]
+            else:
+                customer = await customer_service.create_customer(session, current_store.id, name=c_name)
+            customer_id = customer.id
+
+        try:
+            sale = await sales_service.create_sale(
+                session=session,
+                store_id=current_store.id,
+                user_id=current_user.id,
+                items=[{"product_id": prod_id, "quantity": qty}],
+                payment_method=pm,
+                customer_id=customer_id,
+            )
+            success_sales.append(sale)
+        except Exception as exc:
+            logger.warning("Fallo al registrar item de libreta %s: %s", item["product_name"], exc)
+            failed_sales.append((item["product_name"], str(exc)))
+
+    await state.clear()
+
+    total_registered = sum(s.total for s in success_sales)
+    res_lines = [
+        f"🎉 **¡Lote de ventas asentado con éxito!**\n\n"
+        f"• Ventas registradas: **{len(success_sales)}**\n"
+        f"• Total ingresado: `{format_cop(total_registered)}`\n"
+        "• El inventario fue descontado y los fiados quedaron asignados a sus respectivos clientes."
+    ]
+
+    if failed_sales:
+        res_lines.append("\n⚠️ *Ventas no procesadas por falta de stock:*")
+        for p_name, err in failed_sales:
+            res_lines.append(f"• {p_name}")
+
+    menu_btn = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🏠 Menú principal", callback_data="menu:back")],
+        [InlineKeyboardButton(text="🛒 Registrar otra venta", callback_data="menu:sale")],
+    ])
+
+    await callback.message.answer(
+        "\n".join(res_lines),
+        reply_markup=menu_btn,
+        parse_mode="Markdown",
+    )
+
+
+@nlp_router.callback_query(BatchSaleVisionState.waiting_confirmation, F.data == "vision:batch:cancel")
+async def handle_cancel_batch_sales(
+    callback: CallbackQuery,
+    state: FSMContext,
+) -> None:
+    """Descarta el lote de ventas interpretadas."""
+    await callback.answer("Lote descartado")
+    await state.clear()
+    if callback.message:
+        await callback.message.answer("❌ Lote de ventas descartado. No se realizó ningún registro ni cobro.")
 
 
 # =====================================================================
@@ -740,28 +1186,37 @@ async def handle_nlp_message(
 
         # -------------------------------------------------------------
         # 6. Registrar venta directa con productos (register_sale)
+        # Sigue exactamente el flujo estándar de ventas del sistema (sales.py):
+        # 1. Busca el producto en el catálogo.
+        # 2. Si no existe -> Opción para crearlo guiado.
+        # 3. Si hay ambigüedad -> Botones para seleccionar presentación/marca.
+        # 4. Si NO se indicó cantidad -> Pregunta cuántas unidades desea vender (prompt_quantity_for_product).
+        # 5. Si SÍ se indicó cantidad -> Valida stock y agrega al carrito (add_item_to_cart_and_show),
+        #    permitiendo al usuario continuar con el flujo estándar (agregar más productos, modificar carrito,
+        #    seleccionar medio de pago y confirmar con revisión).
         # -------------------------------------------------------------
         elif action == "register_sale":
             product_name = (params.get("product_name") or "").strip()
-            quantity = int(params.get("quantity") or 1)
+            raw_qty = params.get("quantity")
+            quantity = int(raw_qty) if raw_qty is not None and int(raw_qty) > 0 else None
             payment_method = (params.get("payment_method") or "efectivo").lower()
             customer_name = (params.get("customer_name") or "").strip()
 
+            await state.clear()
+            await state.update_data(
+                cart=[],
+                nlp_quantity=quantity,
+                nlp_payment_method=payment_method,
+                nlp_customer_name=customer_name,
+            )
+
             if not product_name:
-                await state.clear()
-                await state.update_data(cart=[])
                 await state.set_state(SaleCartState.waiting_product_search)
                 await message.answer(
                     "🛒 Escriba el **nombre del producto** que desea vender (ej. *arroz*, *leche*):",
                     parse_mode="Markdown",
                 )
                 return
-
-            if quantity <= 0:
-                quantity = 1
-
-            if payment_method not in ("efectivo", "transferencia", "fiado"):
-                payment_method = "efectivo"
 
             products = await product_service.search_products(session, current_store.id, query_text=product_name)
 
@@ -791,13 +1246,6 @@ async def handle_nlp_message(
             # Caso B: Hay MÚLTIPLES coincidencias (ambigüedad de marca o presentación)
             exact_matches = [p for p in products if p.name.strip().lower() == product_name.strip().lower()]
             if len(products) > 1 and len(exact_matches) != 1:
-                await state.clear()
-                await state.update_data(
-                    nlp_quantity=quantity,
-                    nlp_payment_method=payment_method,
-                    nlp_customer_name=customer_name,
-                )
-
                 buttons = []
                 for p in products[:8]:
                     stock_icon = "🟢" if p.current_stock > p.min_stock else ("🟡" if p.current_stock > 0 else "🔴 Agotado")
@@ -812,13 +1260,14 @@ async def handle_nlp_message(
                     ])
 
                 buttons.append([
-                    InlineKeyboardButton(text="❌ Cancelar", callback_data="nlp_cancel_add")
+                    InlineKeyboardButton(text="❌ Cancelar venta", callback_data="cart:cancel_sale")
                 ])
                 keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
 
+                qty_str = f" (x {quantity} unid.)" if quantity else ""
                 await message.answer(
                     f"🤔 Encontré **{len(products)} productos** relacionados con **'{product_name}'**.\n\n"
-                    f"¿Cuál de ellos deseas vender (x {quantity} unid.)?",
+                    f"Seleccione la presentación que desea vender{qty_str}:",
                     reply_markup=keyboard,
                     parse_mode="Markdown",
                 )
@@ -827,55 +1276,58 @@ async def handle_nlp_message(
             # Caso C: Coincidencia única o exacta
             product = exact_matches[0] if len(exact_matches) == 1 else products[0]
 
-            customer_id = None
-            if payment_method == "fiado":
-                if not customer_name:
-                    await message.answer(
-                        "📒 Para registrar una venta fiada necesito saber a quién se la fías.\n"
-                        "Por ejemplo: *\"Fiar 2 arroces a Don Pedro\"*."
-                    )
-                    return
-
-                customers = await customer_service.search_customers(
-                    session, current_store.id, query_text=customer_name, active_only=True
+            if product.current_stock <= 0:
+                await message.answer(
+                    f"❌ El producto **{product.name} ({product.presentation})** está **agotado** (0 unidades disponibles).\n\n"
+                    "Escriba otro producto para continuar:",
+                    parse_mode="Markdown",
                 )
-                if customers:
-                    customer = customers[0]
-                else:
-                    customer = await customer_service.create_customer(session, current_store.id, name=customer_name)
-                customer_id = customer.id
+                await state.set_state(SaleCartState.waiting_product_search)
+                return
 
-            items_payload = [{"product_id": product.id, "quantity": quantity}]
-            sale = await sales_service.create_sale(
-                session=session,
-                store_id=current_store.id,
-                user_id=current_user.id,
-                items=items_payload,
-                payment_method=payment_method,
-                customer_id=customer_id,
+            # Si el usuario NO indicó cantidad explícita (ej. 'vender arroz')
+            if not quantity:
+                await prompt_quantity_for_product(message, state, product)
+                return
+
+            # Si el usuario SÍ indicó cantidad (ej. 'vender 2 arroces')
+            if quantity > product.current_stock:
+                await state.update_data(
+                    selected_product_id=product.id,
+                    selected_product_name=product.name,
+                    selected_product_pres=product.presentation,
+                    selected_product_price=product.price,
+                    selected_product_stock=product.current_stock,
+                    pending_requested_qty=quantity,
+                )
+                await state.set_state(SaleCartState.handling_stock_insufficient)
+                await message.answer(
+                    f"⚠️ **Stock insuficiente**\n\n"
+                    f"Usted pidió **{quantity}** unidades de **{product.name} ({product.presentation})**, pero solo tiene **{product.current_stock}** disponibles en inventario.\n\n"
+                    "¿Qué desea hacer?",
+                    reply_markup=get_stock_insufficient_keyboard(product.id, product.current_stock),
+                    parse_mode="Markdown",
+                )
+                return
+
+            # Stock disponible suficiente -> Actualizar estado y avanzar inteligentemente
+            await state.update_data(
+                selected_product_id=product.id,
+                selected_product_name=product.name,
+                selected_product_pres=product.presentation,
+                selected_product_price=product.price,
+                selected_product_stock=product.current_stock,
             )
-
-            if payment_method == "fiado":
-                await message.answer(
-                    f"✅ **¡Venta fiada registrada!** 📒\n\n"
-                    f"• Venta: `{sale.invoice_code}`\n"
-                    f"• Cliente: **{customer_name}**\n"
-                    f"• Producto: {product.name} ({product.presentation}) x {quantity}\n"
-                    f"• Total fiado: `{format_cop(sale.total)}`\n\n"
-                    f"Se descontó del inventario y se sumó a la deuda de {customer_name}.",
-                    parse_mode="Markdown",
-                )
-            else:
-                pm_text = "Efectivo" if payment_method == "efectivo" else "Transferencia"
-                await message.answer(
-                    f"✅ **¡Venta registrada con éxito!** 🎉\n\n"
-                    f"• Venta: `{sale.invoice_code}`\n"
-                    f"• Producto: {product.name} ({product.presentation}) x {quantity}\n"
-                    f"• Total: `{format_cop(sale.total)}`\n"
-                    f"• Medio de pago: {pm_text}\n"
-                    f"• Stock restante: {product.current_stock} unidades",
-                    parse_mode="Markdown",
-                )
+            await proceed_nlp_sale_flow(
+                target=message,
+                session=session,
+                current_store=current_store,
+                state=state,
+                product=product,
+                quantity=quantity,
+                payment_method=payment_method,
+                customer_name=customer_name,
+            )
             return
 
         # -------------------------------------------------------------

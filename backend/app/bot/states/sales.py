@@ -14,6 +14,11 @@ class SaleCartState(StatesGroup):
     waiting_confirmation = State()
 
 
+class BatchSaleVisionState(StatesGroup):
+    waiting_missing_quantities = State() # pending
+    waiting_confirmation = State()
+
+
 class SaleCancelState(StatesGroup):
     waiting_reason = State()
     waiting_confirmation = State()
