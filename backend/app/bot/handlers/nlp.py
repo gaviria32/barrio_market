@@ -949,6 +949,87 @@ async def handle_cancel_batch_sales(
         await callback.message.answer("❌ Lote de ventas descartado. No se realizó ningún registro ni cobro.")
 
 
+async def _build_and_send_restock_order(
+    message: types.Message,
+    session: AsyncSession,
+    current_store: Store,
+    requested_products: list[dict],
+) -> None:
+    """Construye y envía una orden de reabastecimiento a partir de una lista de productos solicitados."""
+    threshold = restock_service.get_low_stock_threshold(current_store.id)
+    items = []
+    not_found = []
+
+    for entry in requested_products:
+        req_name = (entry.get("product_name") or "").strip() if isinstance(entry, dict) else str(entry).strip()
+        if not req_name:
+            continue
+        raw_qty = entry.get("quantity") if isinstance(entry, dict) else None
+        req_qty = int(raw_qty) if raw_qty is not None and str(raw_qty).isdigit() and int(raw_qty) > 0 else None
+
+        matches = await product_service.search_products(session, current_store.id, query_text=req_name)
+        if not matches:
+            not_found.append(req_name)
+            continue
+
+        exact = [p for p in matches if p.name.strip().lower() == req_name.lower()]
+        p = exact[0] if exact else matches[0]
+        order_qty = req_qty or max(10, (threshold - p.current_stock) + 5)
+        items.append(
+            restock_service.RestockItem(
+                product_id=p.id,
+                name=p.name,
+                presentation=p.presentation,
+                current_stock=p.current_stock,
+                order_quantity=order_qty,
+                unit_cost=p.cost or 0,
+            )
+        )
+
+    if not items:
+        await message.answer(
+            f"❓ No encontré ninguno de los productos solicitados (*{', '.join(not_found)}*) en el inventario de tu tienda.\n\n"
+            "Verifica los nombres o créalos primero antes de generar la orden.",
+            parse_mode="Markdown",
+        )
+        return
+
+    order = restock_service.create_or_update_restock_order(current_store.id, items)
+    order_text, keyboard = render_restock_order_message(order)
+    if not_found:
+        order_text += f"\n\n⚠️ *No encontrados en inventario:* {', '.join(not_found)}"
+    await message.answer(order_text, reply_markup=keyboard, parse_mode="Markdown")
+
+
+@nlp_router.message(RestockOrderState.waiting_products)
+async def handle_restock_products_input(
+    message: types.Message,
+    session: AsyncSession,
+    current_store: Store | None,
+    state: FSMContext,
+) -> None:
+    """Recibe la lista de productos a reabastecer cuando el usuario responde."""
+    if not message.text or not current_store:
+        return
+
+    text = message.text.strip()
+    if text.startswith("/"):
+        return
+
+    await state.clear()
+    intent = parse_intent(f"reabastecer {text}")
+    requested_products = (intent.get("params") or {}).get("products") or []
+
+    if not requested_products:
+        requested_products = [
+            {"product_name": part.strip(), "quantity": None}
+            for part in text.split(",")
+            if part.strip()
+        ]
+
+    await _build_and_send_restock_order(message, session, current_store, requested_products)
+
+
 # =====================================================================
 # Mensajes principales de lenguaje natural
 # =====================================================================
@@ -1163,34 +1244,20 @@ async def handle_nlp_message(
         # 3. Generar o solicitar orden de reabastecimiento
         # -------------------------------------------------------------
         elif action == "request_restock_order":
-            threshold = restock_service.get_low_stock_threshold(current_store.id)
-            low_prods = await get_low_stock_products_by_threshold(session, current_store.id, threshold)
-
-            if not low_prods:
+            requested_products = params.get("products") or []
+            if not requested_products:
+                await state.set_state(RestockOrderState.waiting_products)
                 await message.answer(
-                    f"🎉 ¡Todo en orden! Actualmente no tienes productos con menos de `{threshold}` unidades en inventario.\n\n"
-                    "Si deseas cambiar el umbral de alerta, di por ejemplo: *\"Bajo en stock es cuando hay menos de 15 unidades\"*.",
-                    parse_mode="Markdown"
+                    "📦 **Nueva Orden de Reabastecimiento**\n\n"
+                    "¿Qué productos deseas reabastecer?\n"
+                    "Escríbelos separados por coma (puedes incluir cantidades opcionalmente).\n\n"
+                    "*Ejemplo:* `arroz roa, leche colanta, 10 de aceite`\n"
+                    "*(O escribe /cancelar para salir)*",
+                    parse_mode="Markdown",
                 )
                 return
 
-            items = []
-            for p in low_prods:
-                suggested_qty = max(10, (threshold - p.current_stock) + 5)
-                items.append(
-                    restock_service.RestockItem(
-                        product_id=p.id,
-                        name=p.name,
-                        presentation=p.presentation,
-                        current_stock=p.current_stock,
-                        order_quantity=suggested_qty,
-                        unit_cost=p.cost or 0,
-                    )
-                )
-
-            order = restock_service.create_or_update_restock_order(current_store.id, items)
-            order_text, keyboard = render_restock_order_message(order)
-            await message.answer(order_text, reply_markup=keyboard, parse_mode="Markdown")
+            await _build_and_send_restock_order(message, session, current_store, requested_products)
             return
 
         # -------------------------------------------------------------

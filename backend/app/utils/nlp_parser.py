@@ -77,8 +77,16 @@ implementadas en el sistema y elegir la acción que MÁS se parezca a lo que el 
      }
 
 8. "request_restock_order":
-   - Propósito: Solicitar, generar o ver la orden de reabastecimiento o compra de productos bajos de stock (ej. "generar orden de reabastecimiento", "hacer pedido de productos bajos", "comprar productos agotados", "pedir reabastecimiento", "orden de compra a proveedores").
-   - Params: {}
+   - Propósito: Solicitar, generar o ver la orden de reabastecimiento o compra a proveedores, ya sea general o especificando uno o varios productos (ej. "generar orden de reabastecimiento", "reabastecer arroz roa, leche colanta", "pedir 10 unidades de leche colanta y 5 de arroz").
+   - Params: {
+       "products": [
+         {
+           "product_name": str,
+           "quantity": int | null
+         }
+       ]
+     }
+     (Si el usuario no especificó ningún producto, devuelve "products": [])
 
 9. "create_customer":
    - Propósito: Crear, registrar, añadir o agregar un nuevo cliente a la tienda (ej. "crear cliente", "nuevo cliente", "registrar cliente Don Jaime", "añadir cliente Pedro Pérez").
