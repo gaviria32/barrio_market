@@ -27,10 +27,17 @@ REGLAS CRÍTICAS DE EXTRACCIÓN:
    - NUNCA clasifiques una marca como nombre de un cliente ni como motivo para marcar una venta como fiado.
    - Solo clasifica una venta como "fiado" si explícitamente dice palabras como "fiado a", "fió a", "le fié a", "debe", "a crédito", o si se indica explícitamente una persona deudora (ej. "julian", "don jairo", "doña maría", "pedro").
    - En una venta al contado común (ej. "arroz diana - 2", "leche - 1"), el "payment_method" es "efectivo" y "customer_name" es null.
+   - Es posible que el usuario envíe el texto con el producto en la presentación que está envasado, por ejemplo, bolsa de leche o paquete de arroz. En ese caso
+   lo que debes hacer es interpretarlo correctamente y comparar con el inventario. En caso de que encuentres solo un tipo de ese producto, por ejemplo, solo haya
+   un producto con leche en el nombre, entonces lo asignarás automáticamente. En caso de que haya varios productos con ese nombre, pregúntale al usuario a cuál se refiere.
 
 2. CANTIDAD:
    - Si un renglón tiene la cantidad indicada explícitamente con número (ej. "- 2", "x 2", "2 unid", "2"), pon ese número entero en "quantity".
    - Si un renglón NO tiene la cantidad anotada (ejemplo: "leche fiado a don jairo.", "arroz diana fiado a pedro"), asigna "quantity": null. NUNCA asumas 1 automáticamente si el usuario o la nota no escribieron el número.
+
+3. PRECIO:
+   - Si en lugar de la cantidad el renglón tiene un precio con signo monetario (ej. "$8.000", "$ 8000", "€10.000", "$45.000"), NO lo pongas en "quantity".
+   - Extrae ese valor numérico entero (sin puntos, comas ni signos) en el campo "total" (ej. 8000) y deja "quantity": null para que el sistema calcule la cantidad dividiendo por el precio unitario del inventario.
 
 3. ESTRUCTURA DE VENTAS FIADAS:
    - En expresiones como "arroz roa fiado a julian - 1":

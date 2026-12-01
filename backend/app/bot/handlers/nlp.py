@@ -566,6 +566,48 @@ async def handle_nlp_cancel_add(
 # Reconocimiento de registros de ventas manuscritos mediante Visión
 # =====================================================================
 
+_PACKAGING_STOPWORDS = {
+    "bolsa", "bolsas", "paquete", "paquetes", "tarro", "tarros",
+    "botella", "botellas", "caja", "cajas", "lata", "latas",
+    "frasco", "frascos", "sobre", "sobres", "libra", "libras",
+    "kilo", "kilos", "litro", "litros", "unidad", "unidades",
+    "de", "del", "la", "el", "un", "una", "en",
+}
+
+
+def _parse_monetary_value(val: object) -> int | None:
+    """Convierte un valor monetario (int, float o str como '$8.000') a entero."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return int(val) if val > 0 else None
+    cleaned = re.sub(r"[^\d]", "", str(val))
+    return int(cleaned) if cleaned and int(cleaned) > 0 else None
+
+
+async def _match_product_from_vision(
+    session: AsyncSession,
+    store_id: int,
+    raw_name: str,
+) -> Product | None:
+    """Busca un producto en inventario tolerando palabras de empaque o presentación."""
+    if not raw_name:
+        return None
+
+    matches = await product_service.search_products(session, store_id, query_text=raw_name)
+    if not matches:
+        tokens = [t for t in raw_name.lower().split() if t not in _PACKAGING_STOPWORDS]
+        if tokens:
+            cleaned_query = " ".join(tokens)
+            matches = await product_service.search_products(session, store_id, query_text=cleaned_query)
+
+    if not matches:
+        return None
+
+    exact = [p for p in matches if p.name.strip().lower() == raw_name.lower()]
+    return exact[0] if exact else matches[0]
+
+
 @nlp_router.message(F.photo, StateFilter(None))
 async def handle_sales_sheet_photo(
     message: types.Message,
@@ -619,14 +661,16 @@ async def handle_sales_sheet_photo(
                 pm = "efectivo"
             cust_name = (item.get("customer_name") or "").strip() or None
 
-            matched_product = None
-            if raw_name:
-                matches = await product_service.search_products(session, current_store.id, query_text=raw_name)
-                if matches:
-                    exact = [p for p in matches if p.name.strip().lower() == raw_name.lower()]
-                    matched_product = exact[0] if exact else matches[0]
+            matched_product = await _match_product_from_vision(session, current_store.id, raw_name)
 
             if matched_product:
+                if qty is None:
+                    parsed_total = _parse_monetary_value(item.get("total")) or _parse_monetary_value(item.get("unit_price"))
+                    if parsed_total and matched_product.price > 0 and parsed_total >= matched_product.price:
+                        inferred_qty = round(parsed_total / matched_product.price)
+                        if inferred_qty >= 1:
+                            qty = inferred_qty
+
                 sale_data = {
                     "product_id": matched_product.id,
                     "product_name": matched_product.name,
